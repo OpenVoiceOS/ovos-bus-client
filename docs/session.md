@@ -26,8 +26,10 @@ non-normative, and a consumer must carry it unchanged (SESSION-1 §2.3, §2.4).
 
 The bus client has two session-push mechanisms that no spec defines a topic
 for: `SessionManager.handle_session_sync` and `SessionManager._broadcast_default_session`.
-`SessionManager.connect_to_bus` calls the second one on connect. OVOS-SESSION-2
-makes the session client-authoritative instead. Both mechanisms are in the V1
+`SessionManager.sync` and the bare-request branch of `handle_session_sync` call
+the second one. `connect_to_bus` subscribes `handle_session_sync` to
+`ovos.session.sync` and announces nothing. OVOS-SESSION-2 makes the session
+client-authoritative instead. Both mechanisms are in the V1
 removal scope of the
 [architecture appendix](https://github.com/OpenVoiceOS/architecture/blob/dev/appendix/divergences.md#removed-mechanisms--out-of-band-state-pushes).
 
@@ -139,7 +141,7 @@ SessionManager.update(sess)
 
 ### Bus synchronisation
 
-`SessionManager.connect_to_bus(bus)` — `ovos_bus_client/session.py:583` — registers listeners for `recognizer_loop:*` and `ovos.session.*` events and immediately pushes the current default session to `ovos-core` via `ovos.session.update_default`.
+`SessionManager.connect_to_bus(bus)` registers listeners for the `recognizer_loop:*` recording and audio output events and for `ovos.session.sync`. It announces nothing. The default session comes from the local configuration, and it converges with the sessions seen in bus traffic.
 
 ## Usage pattern for chat agents and HiveMind agents
 
