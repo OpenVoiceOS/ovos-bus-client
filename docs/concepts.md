@@ -18,8 +18,8 @@ What the OVOS bus actually is, what travels over it, and which pieces live in
 ### Known divergences
 
 The [architecture appendix §5](https://github.com/OpenVoiceOS/architecture/blob/dev/appendix/divergences.md#5-where-the-specs-differ-from-the-reference-implementation)
-catalogues the differences between the specs and the shipped code. These
-concern the Message envelope and the session topics of this package:
+catalogues the differences between the specs and the shipped code. Some of
+them concern the Message envelope and the session topics of this package:
 
 - `destination` accepts an array. The spec allows a single string only
   ([§5.3](https://github.com/OpenVoiceOS/architecture/blob/dev/appendix/divergences.md#53-prescriptive-shape-changes)).
