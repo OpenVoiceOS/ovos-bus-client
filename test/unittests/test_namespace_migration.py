@@ -19,11 +19,12 @@ from ovos_bus_client.message import Message
 from ovos_spec_tools import NamespaceTranslator
 
 
-def _client(modernize=True, emit_legacy=True, emitter=None):
+def _client(modernize=True, emit_legacy=True, emitter=None, wire_legacy_twins=True):
     c = MessageBusClient.__new__(MessageBusClient)
     c.emitter = emitter if emitter is not None else MagicMock()
     c.client = MagicMock()
     c._translator = NamespaceTranslator(modernize=modernize, emit_legacy=emit_legacy)
+    c._wire_legacy_twins = wire_legacy_twins
     c._handler_guards = {}
     c._dedup_registrations = {}
     c.wrapped_funcs = {}
@@ -70,20 +71,28 @@ class TestDefaultsOn(unittest.TestCase):
 
 
 class TestEmitSendsOnce(unittest.TestCase):
-    """A single logical emit puts exactly ONE message on the wire regardless of
-    the migration flags. The counterpart is bridged on the receive side, never as
-    a second wire copy (which the broadcast server would echo back and double in
-    the capture firehose)."""
+    """A legacy emit puts exactly ONE message on the wire: its spec counterpart
+    is bridged on the receive side only, never as a second wire copy (which the
+    broadcast server would echo back and double in the capture firehose).
+
+    A CANONICAL (``ovos.*``) emit of a migrated topic is the asymmetric case
+    (bus-client wire-twin fix, RULE 1 of the namespace bridge, mirroring the
+    intent-topic bridge above): it puts a REAL second wire frame out on the
+    legacy spelling too, because an old pre-spec-tools client subscribed only
+    to the legacy topic has no translator of its own and a receive-side-only
+    bridge never reaches it. See test_namespace_wire_twin.py for the full
+    twin/dedup coverage."""
 
     def test_legacy_emit_sends_once(self):
         c = _client()
         c.emit(Message("speak", {"utterance": "hi"}))
         self.assertEqual(_sent_types(c), ["speak"])
 
-    def test_spec_emit_sends_once(self):
+    def test_spec_emit_sends_the_canonical_frame_and_its_legacy_twin(self):
         c = _client()
         c.emit(Message("ovos.utterance.handle", {"utterances": ["hi"]}))
-        self.assertEqual(_sent_types(c), ["ovos.utterance.handle"])
+        self.assertEqual(_sent_types(c),
+                         ["ovos.utterance.handle", "recognizer_loop:utterance"])
 
     def test_unmapped_sends_once(self):
         c = _client()
@@ -135,6 +144,31 @@ class TestReceiveSideBridge(unittest.TestCase):
         c = _recv_client()
         c.on_message(Message("ovos.utterance.speak", {"utterance": "hi"}).serialize())
         c.client.send.assert_not_called()
+
+    def test_counterpart_snapshots_context_before_handler_dispatch(self):
+        """Async handlers cannot race counterpart context construction."""
+        c = _recv_client()
+        counterpart_seen = []
+
+        def mutate_original(message):
+            message.context["request_id"] = "handler-mutated"
+
+        c.emitter.on("speak", mutate_original)
+        c.emitter.on(
+            "ovos.utterance.speak",
+            lambda message: counterpart_seen.append(message),
+        )
+        c.on_message(Message(
+            "speak",
+            {"utterance": "hi"},
+            {"request_id": "wire-value"},
+        ).serialize())
+
+        self.assertEqual(len(counterpart_seen), 1)
+        self.assertEqual(
+            counterpart_seen[0].context["request_id"],
+            "wire-value",
+        )
 
 
 class TestReceiveSidePayloadTranslation(unittest.TestCase):

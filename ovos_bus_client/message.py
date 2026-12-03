@@ -36,6 +36,7 @@ from ovos_spec_tools.message import (
     DEFAULT_SESSION_ID,
     MalformedMessage,
     Message,
+    _stamp_live_session,
 )
 from ovos_utils import json_dumps
 from ovos_utils.log import deprecated
@@ -182,31 +183,35 @@ def dig_for_message(max_records: int = 10) -> Optional[Message]:
     Returns:
         Message | None: The first Message found among positional arguments in inspected frames, or `None` if none is found.
     """
-    stack = inspect.stack()[1:]  # first frame is this function call
-    stack = stack if len(stack) <= max_records else stack[:max_records]
-    for record in stack:
-        args = inspect.getargvalues(record.frame)
-        if args.args:
-            for arg in args.args:
-                if isinstance(args.locals[arg], Message):
-                    return args.locals[arg]
-    return None
-
-
-def _stamp_session_if_present(msg: Message) -> Message:
-    """Refresh a derived message's session to the live value for its id.
-
-    Mirrors the ovos_spec_tools ``Message.forward`` / ``reply`` stamping for the
-    bus-client Message subclasses (``CollectionMessage`` / ``GUIMessage``), whose
-    differing ``__init__`` signatures force them to build a base ``Message``
-    directly instead of inheriting the stamping spec methods. A session-less
-    message is left untouched (§5); a session for an id the registry never folded
-    is carried verbatim (handled inside ``sync_message_session``).
-    """
-    if msg.context.get("session"):
-        from ovos_spec_tools.session import SessionManager
-        return SessionManager.sync_message_session(msg)
-    return msg
+    # Walk the frames directly rather than calling inspect.stack(): that
+    # builds a FrameInfo for EVERY frame up to the thread's root, and each
+    # one reads its source file through linecache (findsource + a stat per
+    # file) to fill in the context line - none of which is used here, and
+    # all of it paid even though only the nearest `max_records` frames are
+    # inspected. A skill registering vocabulary calls this once per keyword,
+    # so on a multilingual runtime the source lookups dominated skill
+    # loading (tens of seconds of CPU per boot).
+    frame = inspect.currentframe()
+    try:
+        frame = frame.f_back if frame is not None else None  # skip this call
+        depth = 0
+        while frame is not None and depth < max_records:
+            code = frame.f_code
+            # the same names inspect.getargvalues() reports as `args`:
+            # positional parameters followed by keyword-only ones
+            n_args = code.co_argcount + code.co_kwonlyargcount
+            if n_args:
+                local_values = frame.f_locals
+                for name in code.co_varnames[:n_args]:
+                    value = local_values.get(name)
+                    if isinstance(value, Message):
+                        return value
+            frame = frame.f_back
+            depth += 1
+        return None
+    finally:
+        # frames reference their locals; drop ours so no cycle outlives the call
+        del frame
 
 
 class CollectionMessage(Message):
@@ -325,8 +330,8 @@ class CollectionMessage(Message):
             Message: A new Message constructed with `msg_type`, `data` (or `{}`), and a deep-copied context from this message.
         """
         from copy import deepcopy
-        return _stamp_session_if_present(
-            Message(msg_type, data or {}, deepcopy(self.context)))
+        return _stamp_live_session(
+            Message(msg_type, data or {}, deepcopy(self.context)), self)
 
     def reply(self, msg_type, data=None, context=None):  # type: ignore[override]
         """
@@ -357,7 +362,7 @@ class CollectionMessage(Message):
         if src is not None:
             new_context["destination"] = src
         msg = Message(msg_type, data or {}, new_context)
-        return msg if explicit_session else _stamp_session_if_present(msg)
+        return msg if explicit_session else _stamp_live_session(msg, self)
 
     def response(self, data=None, context=None):  # type: ignore[override]
         """
@@ -446,8 +451,8 @@ class GUIMessage(Message):
             Message: A new Message constructed with `msg_type`, `data` (or `{}`), and a deep-copied context from this message.
         """
         from copy import deepcopy
-        return _stamp_session_if_present(
-            Message(msg_type, data or {}, deepcopy(self.context)))
+        return _stamp_live_session(
+            Message(msg_type, data or {}, deepcopy(self.context)), self)
 
     def reply(self, msg_type, data=None, context=None):  # type: ignore[override]
         """

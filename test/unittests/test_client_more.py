@@ -93,13 +93,12 @@ class TestOnDefaultSessionUpdate(TestCase):
                       {"session_data": s.serialize()})
         # capture default before
         bus.on_default_session_update(msg)
-        self.assertEqual(SessionManager.default_session.session_id, "default")
+        self.assertEqual(SessionManager.get_default_session().session_id, "default")
         # session_id forced to "default" when make_default=True
 
 
 class TestOnMessageSessionUpdate(TestCase):
-    def test_non_default_session_is_registered(self):
-        # default = Session("default")
+    def test_named_session_is_taken_in_without_disturbing_the_store(self):
         SessionManager.sessions = {"default": Session("default")}
         bus = MessageBusClient()
         bus.client = MagicMock()
@@ -107,7 +106,10 @@ class TestOnMessageSessionUpdate(TestCase):
         s = Session("kitchen", lang="pt-pt")
         raw = Message("speak", {}, {"session": s.serialize()}).serialize()
         bus.on_message(raw)
-        self.assertIn("kitchen", SessionManager.sessions)
+        # a named session on the wire never lands in the default store
+        self.assertNotEqual(SessionManager.get_default_session().lang, "pt-PT")
+        # §2.2: and it leaves no cross-utterance registry state either
+        self.assertNotIn("kitchen", SessionManager.sessions)
 
 
 class TestTwoArgDispatch(TestCase):

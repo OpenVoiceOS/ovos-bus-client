@@ -4,25 +4,36 @@ Session state is the primary mechanism by which OVOS tracks per-user, per-device
 
 `session` rides in `Message.context` per
 [OVOS-MSG-1 §4 The session carrier](https://github.com/OpenVoiceOS/architecture/blob/dev/msg-1.md#4-the-session-carrier),
-which fixes only its existence and propagation rule across `forward` /
-`reply` / `response`. Its wire shape and field set are owned by
-[**OVOS-SESSION-1**](https://github.com/OpenVoiceOS/architecture/blob/dev/session-1.md),
-which defines `session_id` and `lang` as the normative fields. Everything
-else on the `Session` class below (pipeline, site_id, `IntentContextManager`,
-persona, preferences) is a layer-2 extension carried in the same
-`context.session` dict; SESSION-1 treats those keys as opaque pass-through.
-The `IntentContextManager` sub-object is normatively covered by
-[**OVOS-CONTEXT-1**](https://github.com/OpenVoiceOS/architecture/blob/dev/intent-context.md).
+which fixes only its existence and its propagation rule across `forward` /
+`reply` / `response`. The
+[OVOS-SESSION-1](https://github.com/OpenVoiceOS/architecture/blob/dev/session-1.md)
+registry (§3) lists every field that has a normative meaning, and names an
+owner for each one:
 
-This package still ships two session-push mechanisms —
-`SessionManager.handle_session_sync` and the `_broadcast_default_session`
-bootstrap in `client.py` — that no spec defines a topic for; SESSION-2 makes
-the session client-authoritative instead. Both are in the V1 removal scope
-per the [architecture appendix](https://github.com/OpenVoiceOS/architecture/blob/dev/appendix/divergences.md#removed-mechanisms--session-push-topics).
+- `session_id` and `lang` are defined by SESSION-1 itself (§3.1, §3.2).
+- `pipeline` is owned by OVOS-PIPELINE-1 §5.
+- `intent_context` is owned by
+  [OVOS-CONTEXT-1](https://github.com/OpenVoiceOS/architecture/blob/dev/intent-context.md)
+  §2. The `context` attribute of the `Session` class is a legacy
+  `IntentContextManager` view over this field.
+- `persona_id` is owned by OVOS-PERSONA-1 §3.
+- `site_id` is owned by OVOS-BRIDGE-1 §3.3. SESSION-1 §3.3 is a registry
+  pointer only.
+
+For a field owned by another specification, SESSION-1 fixes only the field
+name and the wire type. A session key that no specification claims is
+non-normative, and a consumer must carry it unchanged (SESSION-1 §2.3, §2.4).
+
+The bus client has two session-push mechanisms that no spec defines a topic
+for: `SessionManager.handle_session_sync` and `SessionManager._broadcast_default_session`.
+`SessionManager.connect_to_bus` calls the second one on connect. OVOS-SESSION-2
+makes the session client-authoritative instead. Both mechanisms are in the V1
+removal scope of the
+[architecture appendix](https://github.com/OpenVoiceOS/architecture/blob/dev/appendix/divergences.md#removed-mechanisms--out-of-band-state-pushes).
 
 ## Session
 
-`Session` — `ovos_bus_client/session.py:263`
+The `Session` class (`ovos_bus_client/session.py`) extends `ovos_spec_tools.Session`.
 
 Each `Session` holds:
 

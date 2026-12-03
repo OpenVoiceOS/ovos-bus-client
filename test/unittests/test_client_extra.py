@@ -74,6 +74,10 @@ class TestEmit(TestCase):
     def test_emit_sends_serialized_message(self):
         # a non-migrated topic, so namespace translation does not add a second send
         self.client.emit(Message("test.message", {"utterance": "hi"}))
+        # with websocket.async_sender ON, emit() only enqueues -- the write
+        # itself happens on the sender thread, so it must be flushed before
+        # asserting on the socket mock
+        self.client.flush()
         self.assertTrue(self.client.client.send.called)
         payload = self.client.client.send.call_args[0][0]
         decoded = json.loads(payload)
@@ -222,14 +226,22 @@ class TestLifecycle(TestCase):
         t = client.run_in_thread()
         self.assertTrue(t.daemon)
 
-    def test_on_open_sets_connected_and_syncs(self):
+    def test_on_open_sets_connected_and_sends_nothing(self):
+        """OVOS-SESSION-2 §2.7: no participant pushes a session at another,
+        and "no handshake, bootstrap request, or announcement is needed to
+        make them agree". So a connect puts NOTHING on the wire -- neither
+        the default-session push (removed in #328) nor the
+        ``ovos.session.sync`` request (removed for T-6516: emit stamped it
+        with this process's own config-derived default session, which an
+        orchestrator then folded onto its store per §5.1)."""
         client = MessageBusClient()
         client.client = MagicMock()
         client.client.send = MagicMock()
         client.on_open()
+        client.flush()
         self.assertTrue(client.connected_event.is_set())
-        # ovos.session.sync emit
-        self.assertTrue(client.client.send.called)
+        self.assertEqual(client.client.send.call_count, 0,
+                         f"connect sent {client.client.send.call_args_list}")
 
     def test_on_close_emits_close_event(self):
         client = MessageBusClient()

@@ -12,13 +12,15 @@ agent backends, or anything else that talks to an OVOS messagebus.
 2. [Core concepts](concepts.md) — the OVOS bus model, message anatomy, who emits what.
 3. [Messages](messages.md) — `Message`, `GUIMessage`, `reply`/`forward`/`response`, helpers.
 4. [The client](client.md) — `MessageBusClient`: connect, threading, handlers, lifecycle.
+4b. [Async client](async_client.md) — `AsyncMessageBusClient`: same shape, but `async/await`-native (optional `[async]` extra).
 5. [Configuration](configuration.md) — `load_message_bus_config`, env knobs, SSL, custom routes.
 6. [Sessions](session.md) — `Session`, `SessionManager`, `IntentContextManager`.
 
 ### Intermediate
 
 7. [Waiters and collectors](waiter_and_collector.md) — request/response and multi-reply patterns.
-8. [High-level APIs](apis.md) — `GUIInterface`, `OCPInterface`, `EnclosureAPI`, `EventSchedulerInterface`.
+8. [High-level APIs](apis.md) — `GUIInterface`, `OCPInterface`, `EnclosureAPI`.
+8. [Scheduled events](scheduler.md) — `ScheduledEventService`, `SchedulerClient`.
 9. [CLI tools](scripts.md) — `ovos-listen`, `ovos-speak`, `ovos-say-to`, `ovos-simple-cli`.
 10. [Common patterns](patterns.md) — request/reply, broadcast, session scoping, reconnect.
 11. [Testing](testing.md) — `FakeBus`, isolating tests, asserting bus traffic.

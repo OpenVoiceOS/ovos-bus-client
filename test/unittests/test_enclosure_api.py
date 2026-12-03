@@ -4,8 +4,17 @@ import warnings
 from unittest import TestCase
 from unittest.mock import MagicMock
 
+import pytest
+
 from ovos_bus_client.apis.enclosure import EnclosureAPI
 from ovos_bus_client.message import Message
+
+# EnclosureAPI itself is a deprecated shim (moved to ovos-gui-api-client).
+# This module deliberately keeps exercising it for coverage; the deprecation
+# noise is filtered per-test rather than globally.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:EnclosureAPI moved to ovos-gui-api-client:DeprecationWarning"
+)
 
 
 def _last_emitted(bus) -> Message:
@@ -243,3 +252,11 @@ class TestEnclosureGetters(TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEnclosureDestinationIsString(TestCase):
+    def test_source_message_destination_is_a_string(self):
+        # OVOS-MSG-1 §3.3: destination is a string, with no list form.
+        api = EnclosureAPI(bus=MagicMock(), skill_id="s")
+        msg = api._get_source_message()
+        self.assertEqual(msg.context["destination"], "enclosure")

@@ -1,20 +1,23 @@
 import enum
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from threading import Event, RLock
 from typing import Optional, List, Tuple, Union, Iterable, Dict, Any
 from uuid import uuid4
 
 from ovos_config.config import Configuration
-from ovos_config.locale import get_default_lang
 from ovos_utils.log import LOG, log_deprecation
-from ovos_spec_tools import standardize_lang, SpecMessage
+from ovos_spec_tools import standardize_lang
 from ovos_spec_tools.context import resolve_key
 from ovos_spec_tools.session import (Session as _SpecSession,
                                      SessionManager as _SpecSessionManager,
                                      DEFAULT_CONVERSE_HANDLERS_CAP,
                                      DEFAULT_SESSION_ID,
                                      MalformedSession,
-                                     SESSION1_REGISTERED_FIELDS)
+                                     parse_session_payload,
+                                     SESSION1_REGISTERED_FIELDS,
+                                     resolve_session_id)
 from ovos_bus_client.message import dig_for_message, Message
 from ovos_bus_client.version import VERSION_MAJOR
 
@@ -22,20 +25,173 @@ from ovos_bus_client.version import VERSION_MAJOR
 # version.py so the warning text can never drift out of date.
 _NEXT_MAJOR_VERSION = f"{VERSION_MAJOR + 1}.0.0"
 
-# Bidirectional-wire back-compat: the canonical parent applies SESSION-1 §2.1
-# omit-when-empty semantics and stores an *empty* collection field as ``None``.
-# On the wire that is equivalent to omission, but in-process it breaks the
-# public contract that these fields are always iterable containers — consumers
-# do ``intent in session.blacklisted_intents`` and a ``None`` raises
-# ``TypeError: argument of type 'NoneType' is not iterable``. These fields are
-# therefore folded back to their canonical empty container after construction
-# so they ALWAYS deserialize to ``[]`` / ``{}``, never ``None``. Serialization
-# omits them when empty (``to_dict`` drops falsy values), per SESSION-1 §3.4:
-# an empty list-valued override field is wire-equivalent to omission, and a
-# producer SHOULD NOT spend wire weight restating the deployment default on
-# every Message. Scalar fields (``site_id``, ``persona_id``, the per-channel
-# language overrides) and the single-object ``response_mode`` legitimately stay
-# ``None`` and are intentionally excluded.
+# The bus overrides below are grafted ONTO the spec-tools registry class (see
+# _BusSessionManagerMixin), so by the time they run ``SessionManager.get`` /
+# ``.update`` already resolve to the overrides. The registry's own
+# implementations are stashed on the class the first time this module is
+# imported and read back from there afterwards -- binding them straight off the
+# class would capture the overrides on a re-import and recurse forever.
+if not hasattr(_SpecSessionManager, "_pre_graft"):
+    _SpecSessionManager._pre_graft = {"get": _SpecSessionManager.get.__func__,
+                                      "update": _SpecSessionManager.update.__func__}
+_spec_get = _SpecSessionManager._pre_graft["get"]
+_spec_update = _SpecSessionManager._pre_graft["update"]
+
+# ovos-spec-tools implements only the spec; every public-API compatibility
+# shim for a pre-spec topic lives here instead. ``ovos.session.sync`` and
+# ``ovos.session.update_default`` are not OVOS-SESSION-2 topics (no
+# SpecMessage enum member is minted for a topic that isn't in a spec), so
+# they are local string constants, not spec-tools imports. Removed at
+# _NEXT_MAJOR_VERSION.
+LEGACY_SESSION_SYNC = "ovos.session.sync"
+LEGACY_SESSION_UPDATE_DEFAULT = "ovos.session.update_default"
+
+
+def session_carrier(message) -> Dict[str, Any]:
+    """The raw session carrier off a Message, as it arrived.
+
+    An absent ``session``, an explicit ``null`` and ``{}`` all mean the same
+    thing (SESSION-1 §2.1) and come back as the empty carrier. A carrier that
+    is present but not an object is malformed (§2.5) and raises rather than
+    quietly resolving to the default session, which would route the message
+    into a session it never named.
+
+    @param message: Message to read the carrier from
+    @return: the carrier dict, empty when the message carries no session
+    @raises MalformedSession: the carrier is present but not an object
+    """
+    carrier = (getattr(message, "context", None) or {}).get("session")
+    if carrier is None:
+        return {}
+    if not isinstance(carrier, dict):
+        raise MalformedSession("session must be a JSON object (§2.5)")
+    return carrier
+
+
+_LEGACY_LOCATION_KEYS = ("city", "coordinate", "timezone")
+
+
+def _normalize_location_input(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Translate the legacy nested ``location`` shape to the §3.5 flat one.
+
+    Pre-spec producers on this compatibility line ship the nested
+    mycroft.conf ``location`` shape (``city``/``coordinate``/``timezone``)
+    instead of the flat ``{lat, lon, tz}`` object. That shape is translated
+    here to the three keys, with a deprecation warning naming the version
+    the shim is removed in. A carrier that already uses (or mixes in) any of
+    ``lat``/``lon``/``tz`` is treated as the modern shape and passed through
+    unvalidated -- the key-wise ``lat``/``lon``/``tz`` validation itself is
+    owned by the registered OVOS-SESSION-1 §3.5 ``location`` field on the
+    canonical parent (``ovos_spec_tools.session.Session``).
+    """
+    if not isinstance(raw, dict) or not raw:
+        return None
+    if any(k in raw for k in _LEGACY_LOCATION_KEYS) and not any(
+            k in raw for k in ("lat", "lon", "tz")):
+        log_deprecation(
+            "the nested mycroft.conf 'location' shape (city/coordinate/"
+            "timezone) on session.location is deprecated; producers must "
+            "emit the OVOS-SESSION-1 §3.5 {lat, lon, tz} shape instead",
+            _NEXT_MAJOR_VERSION)
+        coordinate = raw.get("coordinate", {}) or {}
+        timezone = raw.get("timezone", {}) or {}
+        legacy: Dict[str, Any] = {}
+        if "latitude" in coordinate:
+            legacy["lat"] = coordinate["latitude"]
+        if "longitude" in coordinate:
+            legacy["lon"] = coordinate["longitude"]
+        if "code" in timezone:
+            legacy["tz"] = timezone["code"]
+        return legacy
+    return raw
+
+
+def _timezone_block(tz_code: str) -> Optional[Dict[str, Any]]:
+    """Build a legacy ``timezone`` block that agrees with ``tz_code``.
+
+    The pre-spec block carries ``code``, ``name``, ``offset`` and
+    ``dstOffset``. Only ``code`` lives in the OVOS-SESSION-1 §3.5 field, so
+    the other three have to come from somewhere. Copying them from the
+    reading box is what made the object self-contradictory: a session that
+    says ``Europe/Lisbon`` paired with the master's ``offset`` of -21600000.
+
+    They are derived from the code itself instead, through ``zoneinfo``, at
+    the current instant, because ``offset`` and ``dstOffset`` are only
+    defined against a moment. ``offset`` is the zone's standard offset and
+    ``dstOffset`` the daylight amount, both in milliseconds, which is the
+    convention the block already used.
+
+    ``name`` is the abbreviation ``zoneinfo`` supplies (``WEST``), not the
+    long Windows-style name the configuration file carries (``Western
+    European Summer Time``). An abbreviation that agrees with the code beats
+    a long name that does not.
+
+    Returns ``None`` when the code is not a zone this system knows, leaving
+    the caller to fall back rather than invent a block.
+    """
+    try:
+        zone = ZoneInfo(tz_code)
+    except Exception:  # unknown zone, or no tz database on this system
+        return None
+    now = datetime.now(zone)
+    dst = now.dst() or timedelta(0)
+    return {
+        "code": tz_code,
+        "name": now.tzname(),
+        "offset": int((now.utcoffset() - dst).total_seconds() * 1000),
+        "dstOffset": int(dst.total_seconds() * 1000),
+    }
+
+
+def _configured_location() -> Dict[str, Any]:
+    """Project the deployment-configured location into the §3.5 flat shape.
+
+    OVOS-SESSION-1 §3.5 makes ``location`` a client-owned field: the client
+    is the authoritative source, and an OMITTED ``location`` resolves at each
+    consumer against that consumer's own deployment default (§2.1). Across a
+    HiveMind link the consumer is the master, so a satellite that omits the
+    field has its own configured location replaced by the master's. The
+    session ORIGIN therefore declares its configured value here.
+
+    The mycroft.conf block keeps the legacy nested shape
+    (``city``/``coordinate``/``timezone``); only the three §3.5 keys are read
+    from it, and a non-numeric coordinate is dropped instead of being
+    declared. Returns ``{}`` when the deployment configures no location.
+    """
+    cfg = Configuration().get("location", {}) or {}
+    if not isinstance(cfg, dict):
+        return {}
+    coordinate = cfg.get("coordinate", {}) or {}
+    timezone = cfg.get("timezone", {}) or {}
+    location: Dict[str, Any] = {}
+    for key, raw in (("lat", coordinate.get("latitude")),
+                     ("lon", coordinate.get("longitude"))):
+        try:
+            location[key] = float(raw)
+        except (TypeError, ValueError):
+            continue
+    code = timezone.get("code")
+    if isinstance(code, str) and code:
+        location["tz"] = code
+    return location
+
+
+def _get_default_lang() -> str:
+    """Read the runtime-configured default lang.
+
+    This is a hot path: every ``Session``/``Message`` without an explicit
+    lang goes through it, including the module-level default session built
+    at import time. Reading ``Configuration()`` directly is what ovos-config
+    has recommended since ``get_default_lang()`` was deprecated in
+    ovos-config 1.0.0.
+    """
+    return Configuration().get("lang", "en-us")
+
+# The canonical parent stores an empty list/dict field as ``None`` (SESSION-1
+# §2.1 omit-when-empty); these fields are folded back to ``[]`` / ``{}`` after
+# construction so ``x in session.<field>`` never raises ``TypeError``. Scalar
+# fields and the single-object ``response_mode`` stay ``None`` and are
+# intentionally excluded.
 _CANONICAL_LIST_FIELDS = (
     "secondary_langs",
     "pipeline",
@@ -60,16 +216,36 @@ _CANONICAL_LIST_FIELDS = (
 )
 _CANONICAL_DICT_FIELDS = (
     "intent_context",
+    "location",
 )
 
-# Guards every mutation of a Session's ``intent_context`` map (the canonical
-# mutators, the legacy view's write-through folds, and the §5.3 sync merge).
-# Bus handlers run on reader threads, so two writers — or a writer racing the
-# sync merge's iteration — are a real schedule. A single module-level lock is
-# deliberate: contention is negligible (mutations are tiny dict ops) and a
-# per-instance lock would be replaced whenever ``update_from`` swaps a
-# session's ``__dict__``, silently splitting the mutual exclusion.
+# Module-level because ``update_from`` swaps a session's ``__dict__``, which
+# would replace a per-instance lock and silently split the mutual exclusion.
 _CONTEXT_LOCK = RLock()
+
+
+def _adapt_entity_type(key: str) -> str:
+    """Project an OVOS-CONTEXT-1 key to the adapt ``entity_type`` spelling.
+
+    A skill registers an adapt keyword under ``alphanumeric_skill_id + name``
+    (ovos-workshop ``OVOSSkill.alphanumeric_skill_id``, every non-alphanumeric
+    character replaced by ``_``), so a private entry ``<skill_id>:<name>`` is
+    read back by the adapt engine under that concatenation. This direction of
+    the munging is deterministic and total; the reverse is not, because the
+    concatenation has no separator and the mapping is lossy.
+
+    A bare (shared, §3) key is its own adapt spelling. A sub-key that already
+    starts with the munged owner is left alone: an emitter that predates
+    OVOS-CONTEXT-1 sends the munged spelling as the key itself, and prefixing
+    it a second time would name a keyword no skill registered.
+    """
+    if ":" not in key:
+        return key
+    owner, sub = key.split(":", 1)
+    munged = ''.join(c if c.isalnum() else '_' for c in owner)
+    if sub.startswith(munged):
+        return sub
+    return munged + sub
 
 
 class UtteranceState(str, enum.Enum):
@@ -404,11 +580,14 @@ class _IntentContextView(IntentContextManager):
 
     Projection mapping (adapt entity <-> CONTEXT-1 entry):
 
-    - a context entity's ``data[0]`` is ``(value, entity_type)``; the
-      ``entity_type`` is the CONTEXT-1 **key** (bare == shared scope, §3) and
-      the ``value`` is the entry ``value``;
-    - a CONTEXT-1 entry projects back to the entity
-      ``{"key": value, "data": [(value, key)], "confidence": .., "origin": key}``;
+    - a context entity's ``data[0]`` is ``(value, entity_type)``. The
+      ``entity_type`` is the adapt spelling of a CONTEXT-1 key, NOT the key:
+      it resolves to the stored entry that carries that spelling, and falls
+      back to itself when no entry does;
+    - a CONTEXT-1 entry projects back to the entity ``{"key": value, "data":
+      [(value, adapt_spelling(key))], "confidence": .., "origin": key}``, where
+      the adapt spelling of a private ``<skill_id>:<name>`` is the munged
+      ``alphanumeric_skill_id + name`` the skill registered its keyword under;
     - decay is carried as ``expires_at = now + timeout`` on write; a dead entry
       (``expires_at`` in the past) is not projected into the frame stack and a
       ``value: null`` flag entry has no taggable surface form so it is omitted
@@ -435,8 +614,68 @@ class _IntentContextView(IntentContextManager):
         self.context_max_frames = config.get('max_frames', 3) if max_frames is None else max_frames
 
     # --- entity <-> CONTEXT-1 entry mapping ------------------------------
-    def _entity_to_entry(self, entity: Dict) -> Tuple[Optional[str], Optional[Dict]]:
-        """Map an adapt context entity to a ``(key, CONTEXT-1 entry)`` pair."""
+    def _canonical_key(self, entity_type: str) -> Optional[str]:
+        """Find the live CONTEXT-1 key an adapt ``entity_type`` stands for.
+
+        An ``entity_type`` is matched first against the adapt spelling of
+        every private key in the store (a private key that projects to the
+        same spelling is a disclosed heuristic winner for that surface
+        form, not something OVOS-CONTEXT-1 §3 mandates: §3 governs how a
+        *stored* key is read by its own shape and says nothing about this
+        reverse, lossy lookup), then as itself (a bare key an ecosystem
+        agreed on, §2). Returns ``None`` when no stored entry carries that
+        spelling.
+
+        Two owner ids that munge to the same alnum form (e.g.
+        ``tea.skill`` and ``tea_skill``) can each hold a private entry
+        that projects to the same spelling for an ordinary key name. When
+        more than one private entry collides this way, resolving to either
+        would silently mutate one owner's entry from a write meant for the
+        other, so no private match is returned at all; the caller falls
+        back to the bare key, leaving both owners' private entries
+        untouched.
+        """
+        ctx = self._session.intent_context or {}
+        now = time.time()
+        matches = [key for key in ctx
+                   if ":" in key and _adapt_entity_type(key) == entity_type
+                   and self._is_live_entry(ctx[key], now)]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            owners = sorted(key.split(":", 1)[0] for key in matches)
+            LOG.warning("Private context keys from owners %s collide under "
+                        "adapt's alnum munging for entity_type %r; refusing "
+                        "to pick a winner, neither owner's entry will be "
+                        "read or overwritten by this lookup",
+                        owners, entity_type)
+        if entity_type in ctx and self._is_live_entry(ctx[entity_type], now):
+            return entity_type
+        return None
+
+    @staticmethod
+    def _is_live_entry(entry: Any, now: float) -> bool:
+        """Shared liveness test for a CONTEXT-1 entry.
+
+        Mirrors the check ``frame_stack`` applies: a §5.3 tombstone
+        (``value: null``, written by :meth:`Session.remove_intent_context`)
+        and an entry whose ``expires_at`` has passed are both dead and take
+        no part in resolution — a dead entry never blocks a live one and
+        never appears in the collision warning.
+        """
+        if not isinstance(entry, dict) or entry.get("value") is None:
+            return False
+        exp = entry.get("expires_at")
+        return exp is None or exp > now
+
+    def _entity_to_entry(self, entity: Dict) \
+            -> Tuple[Optional[str], Optional[Dict]]:
+        """Map an adapt context entity to a ``(key, CONTEXT-1 entry)`` pair.
+
+        An ``entity_type`` is the adapt spelling of a key, not the key: it
+        resolves to the stored entry that carries that spelling, and falls
+        back to itself when no entry does.
+        """
         data = entity.get('data')
         value = key = None
         if isinstance(data, (list, tuple)) and data \
@@ -446,6 +685,14 @@ class _IntentContextView(IntentContextManager):
             key, value = data, entity.get('key')
         if not key:
             return None, None
+        # An entity this view projected carries the canonical key in
+        # ``origin``, so a stack read back and written again round-trips to
+        # the entry it came from rather than to its adapt spelling.
+        origin = entity.get('origin')
+        if isinstance(origin, str) and ":" in origin:
+            key = origin
+        elif ":" not in key:
+            key = self._canonical_key(key) or key
         entry: Dict[str, Any] = {"value": value}
         if self.timeout and self.timeout > 0:
             entry["expires_at"] = time.time() + self.timeout
@@ -454,10 +701,17 @@ class _IntentContextView(IntentContextManager):
     @staticmethod
     def _entry_to_entity(key: str, entry: Dict,
                          confidence: float = 1.0) -> Dict:
-        """Project a CONTEXT-1 entry back to an adapt context entity."""
+        """Project a CONTEXT-1 entry back to an adapt context entity.
+
+        The ``entity_type`` the adapt engine reads is the munged spelling the
+        skill registered its keyword under, recomputed from the private key
+        (see :func:`_adapt_entity_type`). ``origin`` keeps the canonical
+        CONTEXT-1 key, so a write back through this view reaches the entry
+        the projection came from.
+        """
         value = entry.get("value")
         return {"key": value,
-                "data": [(value, key)],
+                "data": [(value, _adapt_entity_type(key))],
                 "confidence": confidence,
                 "origin": key}
 
@@ -485,19 +739,35 @@ class _IntentContextView(IntentContextManager):
         """
         now = time.time()
         rows = []
-        for key, entry in (self._session.intent_context or {}).items():
-            if not isinstance(entry, dict):
+        entries = self._session.intent_context or {}
+        # A writer that predates OVOS-CONTEXT-1 stores the munged spelling as
+        # a bare key BESIDE the private entry the same turn writes. Both
+        # project to the one spelling the skill registered, so the bare
+        # duplicate is dropped and the private entry - the conforming one,
+        # §3 - carries the frame. One turn gives one frame. But OVOS-CONTEXT-1
+        # §3 also holds a bare key is a shared entry "however the writer
+        # derived it": once something else has written a *different* value to
+        # that shared spelling, it is no longer the private entry's duplicate
+        # and both frames are kept so the divergent shared value stays
+        # visible.
+        private_values = {}
+        for key, entry in entries.items():
+            if ":" in key and self._is_live_entry(entry, now):
+                private_values[_adapt_entity_type(key)] = entry.get("value")
+        for key, entry in entries.items():
+            if not self._is_live_entry(entry, now):
+                continue
+            if (":" not in key and key in private_values
+                    and private_values[key] == entry.get("value")):
                 continue
             value = entry.get("value")
             # Only a non-null STRING value is a taggable surface form
-            # (OVOS-CONTEXT-1 §7 context-supplied capture). ``null`` flags — and
-            # non-string presence markers some engines use — gate directly via
+            # (OVOS-CONTEXT-1 §7 context-supplied capture). Non-string
+            # presence markers some engines use gate directly via
             # ``intent_context`` (§6) and have no place in the tagging stack.
             if not isinstance(value, str):
                 continue
             exp = entry.get("expires_at")
-            if exp is not None and exp <= now:  # dead entry
-                continue
             timestamp = (exp - self.timeout) if exp is not None else now
             frame = IntentContextManagerFrame(
                 entities=[self._entry_to_entity(key, entry)])
@@ -518,8 +788,19 @@ class _IntentContextView(IntentContextManager):
         of the projected stack, so a stack assignment says nothing about them.
         """
         payload = self._frames_to_entries(value)
+        now = time.time()
+        ctx = self._session.intent_context or {}
         for frame, _ts in self.frame_stack:
-            payload.setdefault(frame.entities[0]["origin"], None)
+            origin = frame.entities[0]["origin"]
+            payload.setdefault(origin, None)
+            # the bare twin frame_stack hid behind this private origin must
+            # be tombstoned too, or it reappears once the private entry is
+            # gone (mirrors the remove_context fix above)
+            bare = _adapt_entity_type(origin)
+            if ":" in origin and bare in ctx \
+                    and self._is_live_entry(ctx[bare], now) \
+                    and ctx[bare].get("value") == ctx[origin].get("value"):
+                payload.setdefault(bare, None)
         self._write(payload)
 
     def _frames_to_entries(self, frames) -> Dict[str, Any]:
@@ -529,6 +810,13 @@ class _IntentContextView(IntentContextManager):
         timestamp anchors the projected ``expires_at`` (``ts + timeout``) — a
         stale frame that legacy ``get_context`` would already have filtered out
         is **not** resurrected with a fresh window; it is skipped.
+
+        This path keeps ``mint=True``, unlike ``inject_context``: a stack that
+        arrives on the legacy ``context`` wire key is a peer's whole context
+        store, and the entry it describes exists nowhere else. Dropping a key
+        it names would lose the context instead of moving it. A stack this
+        view itself projected carries the canonical key in each entity's
+        ``origin``, so the round trip never re-spells an entry it owns.
         """
         payload: Dict[str, Any] = {}
         now = time.time()
@@ -547,16 +835,130 @@ class _IntentContextView(IntentContextManager):
 
     # --- write path overrides -------------------------------------------
     def inject_context(self, entity: Dict, metadata: Dict = None):
+        """Fold an adapt entity into ``intent_context``.
+
+        An entity this view projected carries the canonical key in ``origin``,
+        so a write back lands on the entry it came from rather than on a
+        second entry named by its adapt spelling.
+
+        An ``entity_type`` no stored entry carries still mints a bare key
+        here, which OVOS-CONTEXT-1 §3 reads as a SHARED entry although the
+        adapt context it carries is per-skill private. Removing that write is
+        the write-side half of this fix. It is held back: a writer that stops
+        minting, read by a peer that predates the read side below, hands the
+        tagger a spelling no skill registered, and adapt context tagging stops
+        with nothing logged on either side. The read side ships first, and the
+        write side follows behind a version floor.
+        """
         key, entry = self._entity_to_entry(entity)
-        if key:
-            self._write({key: entry})
+        if not key:
+            return
+        payload = {key: entry}
+        payload.update(self._expired_twin_tombstone(key, entry))
+        self._write(payload)
+
+    def _expired_twin_tombstone(self, key: str,
+                                entry: Dict) -> Dict[str, None]:
+        """``{bare: None}`` when a bare twin this view published is about to go
+        stale, else ``{}``.
+
+        A writer that predates OVOS-CONTEXT-1 stores the munged spelling as a
+        bare key beside the private entry the same turn writes, and
+        :meth:`frame_stack` hides the duplicate behind the private entry. The
+        duplicate's whole reason to exist is that one registered spelling. The
+        moment *this* view writes a new value to the private entry, the twin
+        stops being a duplicate and starts being a second, stale answer for the
+        same spelling: two frames then carry it with two different values, the
+        depth decay in ``get_context`` picks between them, and a later removal
+        leaves the pre-inject value tagging with nothing raised and nothing
+        logged (measured, T-2348 cells B and D).
+
+        OVOS-CONTEXT-1 §5 permits the deletion, conditionally:
+
+            A component MAY delete shared entries it did not set only when
+            doing so is part of its user-visible purpose (an explicit "forget
+            that" command, end-of-conversation cleanup).
+
+        Deleting the twin is not housekeeping that happens to touch a shared
+        key; it is what makes the context update the user just caused take
+        effect at all, for the one spelling this view serves (architecture,
+        T-7135).
+
+        The permission turns on the twin being this view's own prior output and
+        not a shared fact another component published, so the same three
+        conditions :meth:`remove_context` applies are applied here: the twin is
+        live, its value still equals the private entry's, and its spelling is
+        the adapt projection of that private key. They are evaluated **before**
+        the write, because the write is what destroys the second one — that is
+        the whole defect, and it is why the gate lives here rather than at
+        removal time. A bare entry failing any of them is, or may be, a third
+        party's shared entry, and §5's permission does not reach it.
+
+        Those conditions are a **proxy** for provenance, not a decision about
+        it. OVOS-CONTEXT-1 §3, l.271-273:
+
+            §2 gives the entry no ``scope`` field and no ``origin`` field, so a
+            private intention that the key does not spell is recorded nowhere
+            and no consumer can act on it.
+
+        So nothing stored says who wrote a bare key, and no gate at this layer
+        can do better. A bare entry another component published as a
+        genuine shared fact, whose value happens to equal the private entry's,
+        satisfies all three and is retired here: that case is indistinguishable
+        from the twin and it loses. It is the same proxy :meth:`remove_context`
+        has always used; what this change alters is how often it is consulted,
+        from once per removal to once per value-changing inject. The accepted
+        trade is decision ``context1-twin-tombstone-backcompat``, "no entry
+        beats a wrong one".
+        """
+        if ":" not in key:
+            return {}
+        bare = _adapt_entity_type(key)
+        if bare == key:
+            return {}
+        ctx = self._session.intent_context or {}
+        current = ctx.get(key)
+        twin = ctx.get(bare)
+        if not isinstance(current, dict) or twin is None:
+            # no private entry to shadow, so no twin of ours to retire
+            return {}
+        now = time.time()
+        if not self._is_live_entry(twin, now) \
+                or not self._is_live_entry(current, now) \
+                or twin.get("value") != current.get("value"):
+            return {}
+        if entry.get("value") == current.get("value"):
+            # The write changes no value, so the twin does not go stale: it is
+            # still an exact duplicate and frame_stack still hides it. §5's
+            # permission turns on the deletion being part of a user-visible
+            # purpose, and the purpose claimed here is making the context
+            # update the user just caused take effect. An inject that updates
+            # nothing has no such update, so the permission does not reach it
+            # and the deletion would be the housekeeping §5 disallows. The
+            # cost is real: set_context re-sets the same value on every
+            # re-entry, so without this the first such turn would strip a
+            # pre-CONTEXT-1 peer's only readable spelling for nothing.
+            return {}
+        return {bare: None}
 
     def remove_context(self, context_id: str):
         # a tombstone (null entry, §5.3) rather than a pop, so the removal
         # propagates when this session is serialized into a sync payload; a
         # missing key is a silent no-op, matching the canonical remover.
-        if context_id in (self._session.intent_context or {}):
-            self._write({context_id: None})
+        # ``context_id`` is an adapt spelling, so it resolves through the same
+        # projection the read side uses.
+        key = self._canonical_key(context_id)
+        if key is not None:
+            payload = {key: None}
+            # a bare entry with the same adapt spelling and value is hidden
+            # behind the private entry (frame_stack's dedup above); leaving
+            # it live means it reappears once the private entry is gone
+            ctx = self._session.intent_context or {}
+            if key != context_id and context_id in ctx \
+                    and self._is_live_entry(ctx[context_id], time.time()) \
+                    and ctx[context_id].get("value") == ctx[key].get("value"):
+                payload[context_id] = None
+            self._write(payload)
 
     def clear_context(self):
         # every entry becomes a tombstone, in place: the map keeps its object
@@ -568,6 +970,111 @@ class _IntentContextView(IntentContextManager):
                 for key in ctx:
                     ctx[key] = None
         self._session.touch()
+
+
+
+def _require_fold_number(value, what: str) -> None:
+    """Reject a number the fold cannot do float arithmetic with.
+
+    The fold computes ``timestamp + timeout`` and compares with ``time.time()``,
+    so both are coerced to float there. A JSON integer too large for a float
+    (``10**400``) passes an ``isinstance(int)`` check and then raises
+    ``OverflowError`` inside ``Session.__init__``, after this guard.
+
+    Args:
+        value: the candidate number; ``None`` is accepted because the fold
+            substitutes the current time for a missing timestamp.
+        what: the field name used in the error message.
+
+    Raises:
+        TypeError: ``value`` is neither ``None`` nor an int/float.
+        ValueError: ``value`` is an int too large to convert to a float.
+    """
+    if value is None:
+        return
+    if not isinstance(value, (int, float)):
+        raise TypeError(f"{what} must be a number or null, got {type(value).__name__}")
+    try:
+        float(value)
+    except OverflowError as error:
+        raise ValueError(f"{what} is too large") from error
+
+
+def _validate_legacy_context_shape(raw) -> None:
+    """Reject a legacy ``context`` the session fold cannot consume.
+
+    ``IntentContextManager.deserialize`` is lenient: it will happily build a
+    frame whose ``entities`` is a string, because it only unpacks pairs and
+    passes the frame dict through. The shape is not actually exercised until
+    ``Session.__init__`` folds the stack into ``intent_context``, and that fold
+    is outside every handler written for ``deserialize`` -- so a peer could put
+    an ``AttributeError`` on the reader's thread with a payload this function
+    had already accepted.
+
+    The accepted shape is exactly what ``IntentContextManager.serialize``
+    emits: ``frame_stack`` a list of ``(frame, timestamp)`` pairs, each frame a
+    mapping, its ``entities`` a list of mappings (``_entity_to_entry`` calls
+    ``.get`` on each), and each timestamp a number or null (the fold adds the
+    timeout to it). Tuples are accepted alongside lists because an in-process
+    round trip never passes through JSON.
+
+    Returns normally only when ``IntentContextManager.deserialize`` followed by
+    the ``Session.__init__`` fold cannot raise for shape reasons.
+
+    Args:
+        raw: the legacy ``context`` value taken from the carrier (``None``
+            already replaced with ``{}`` by the caller).
+
+    Raises:
+        TypeError: a container or scalar has the wrong type.
+        ValueError: a ``frame_stack`` item is not a pair, or a number
+            overflows a float.
+    """
+    if not isinstance(raw, dict):
+        raise TypeError(f"context must be a mapping, got {type(raw).__name__}")
+    # The fold compares the timeout with 0 and adds it to each timestamp, so a
+    # string here raised TypeError inside Session.__init__ -- after this guard.
+    _require_fold_number(raw.get("timeout"), "context timeout")
+    frames = raw.get("frame_stack", [])
+    if not isinstance(frames, (list, tuple)):
+        raise TypeError(
+            f"frame_stack must be a list, got {type(frames).__name__}")
+    for frame in frames:
+        if not (isinstance(frame, (list, tuple)) and len(frame) == 2):
+            raise ValueError(
+                "each frame_stack item must be a (frame, timestamp) pair")
+        payload, timestamp = frame
+        # The fold adds the timeout to this: ``(ts if ts is not None else now)
+        # + self.timeout``. None is fine, the fold substitutes now; anything
+        # non-numeric raises TypeError there, which is outside the guard.
+        _require_fold_number(timestamp, "frame timestamp")
+        if not isinstance(payload, dict):
+            raise TypeError(
+                f"frame must be a mapping, got {type(payload).__name__}")
+        entities = payload.get("entities", [])
+        if not isinstance(entities, (list, tuple)):
+            raise TypeError(
+                f"frame entities must be a list, got {type(entities).__name__}")
+        for entity in entities:
+            if not isinstance(entity, dict):
+                raise TypeError(
+                    f"each entity must be a mapping, got {type(entity).__name__}")
+            # Derive the key exactly as _entity_to_entry does. The fold uses it
+            # as a key in the intent_context map, so `["key"]` -- which passes
+            # the mapping check above -- raised "unhashable type: 'list'"
+            # inside Session.__init__, outside this guard. A falsy key is fine:
+            # the fold skips that entity.
+            data = entity.get("data")
+            key = None
+            if isinstance(data, (list, tuple)) and data \
+                    and isinstance(data[0], (list, tuple)) and len(data[0]) >= 2:
+                key = data[0][1]
+            elif isinstance(data, str):
+                key = data
+            if key and not isinstance(key, str):
+                raise TypeError(
+                    f"context entity key must be a string, got "
+                    f"{type(key).__name__}")
 
 
 class Session(_SpecSession):
@@ -650,7 +1157,16 @@ class Session(_SpecSession):
             pipeline (List[str]): Ordered intent processing pipeline identifiers.
             stt_prefs (Dict): Deprecated; provided value will be ignored.
             tts_prefs (Dict): Deprecated; provided value will be ignored.
-            location_prefs (Dict): Location preferences or metadata for the session.
+            location_prefs (Dict): OVOS-SESSION-1 §3.5 `location` -- either the wire shape
+                `{lat, lon, tz}` or the legacy nested mycroft.conf shape (normalized on
+                ingest, with a deprecation warning). Stored as given (key-wise validated).
+                `None` (omitted) means this process ORIGINATES the session and declares
+                nothing: the deployment-configured location is stamped (§3.5
+                client-owned field, ruling on §4.1 in T-2292), so the value crosses the
+                wire instead of resolving against the consumer's own configuration. An
+                explicit value, `{}` included, is stored as given: a session rebuilt
+                from a received carrier passes what the carrier carried (`{}` when it
+                carried nothing) and never receives a stamp.
             system_unit (str): Measurement system preference (e.g., "metric" or "imperial").
             time_format (str): Time format preference identifier.
             date_format (str): Date format preference identifier.
@@ -684,7 +1200,7 @@ class Session(_SpecSession):
                                Configuration().get("intents", {}).get("blacklisted_intents", []))
         blacklisted_pipelines = (blacklisted_pipelines or
                                  Configuration().get("intents", {}).get("blacklisted_pipelines", []))
-        lang = standardize_lang(lang or get_default_lang())
+        lang = standardize_lang(lang or _get_default_lang())
         # OVOS-BRIDGE-1 §3.3: site_id is the opaque group identifier. A deployer
         # MAY configure one (the bridge's own determination, step 1), but an
         # unset site_id MUST stay absent — it is NOT fabricated as a sentinel
@@ -721,12 +1237,38 @@ class Session(_SpecSession):
                     response_mode = {"skill_id": skill_id,
                                      "expires_at": time.time() + ttl}
 
+        # OVOS-SESSION-1 §3.5 ``location`` is a registered canonical field
+        # (ovos-spec-tools >= 1.10.5a1): ``location_prefs`` is the bus-client
+        # back-compat alias (also accepting the legacy nested mycroft.conf
+        # shape); a generic call site forwarding the registered field set
+        # verbatim (e.g. deserialize()) may instead pass it as ``location``
+        # via canonical_kwargs. ``location_prefs`` wins when both are given.
+        location = (location_prefs if location_prefs is not None
+                   else canonical_kwargs.pop("location", None))
+        canonical_kwargs.pop("location", None)
+        # OVOS-SESSION-1 §3.5 / §4.1 (ruling T-2292): §4.1 binds a component
+        # DERIVING a Message for a session it did not originate. It does not
+        # reach the origin declaring its own session, and §3.5 makes the
+        # client the authoritative source for this client-owned field. A
+        # process that CONSTRUCTS the session it originates and passes no
+        # location at all (``None``) therefore stamps its configured
+        # location. An explicit value, ``{}`` included, is what the caller
+        # declared: a session rebuilt from a received carrier
+        # (``deserialize``, ``from_message``, the session sync fold) passes
+        # the carrier's value, ``{}`` when it carried none, and so never has
+        # one synthesized for it.
+        if location is None:
+            location = _configured_location() or None
+
         # --- canonical SESSION-1 fields / helpers (inherited) ----------------
         # Every registered field is forwarded to the canonical parent so the
         # whole SESSION-1 §3 surface round-trips. The explicitly-named params
         # above are the ones bus-client applies deployment defaults to (or that
         # have legacy back-compat aliases / dedicated docs); the rest arrive via
-        # canonical_kwargs and pass straight through.
+        # canonical_kwargs and pass straight through. ``location`` is
+        # key-wise validated by the parent itself (§3.5) -- only the legacy
+        # nested-shape translation happens on this side, in
+        # `_normalize_location_input`.
         super().__init__(session_id=session_id,
                          lang=lang,
                          site_id=site_id,
@@ -739,6 +1281,7 @@ class Session(_SpecSession):
                          response_mode=response_mode,
                          persona_id=persona_id,
                          fallback_handlers=fallback_handlers,
+                         location=_normalize_location_input(location or {}),
                          **canonical_kwargs)
 
         # --- bus-client-only state the canonical class does not carry --------
@@ -750,7 +1293,15 @@ class Session(_SpecSession):
         self.touch_time = int(time.time())
         self.expiration_seconds = expiration_seconds or \
                                   Configuration().get('session', {}).get("ttl", -1)
-        self.location_preferences = location_prefs or Configuration().get("location", {})
+        # OVOS-SESSION-1 §3.5 ``location`` is set above via the parent
+        # constructor, from what the caller provided or, for a session this
+        # process originates with no location given, from the deployment
+        # configuration (see the stamp above). A session rebuilt from a received
+        # carrier keeps ONLY what the carrier carried (key-wise validated,
+        # folded to `{}` by `_normalize_empty_containers` below when nothing
+        # valid was given), and the configured fallback stays a READ-time
+        # projection there -- see `timezone` and `location_preferences`
+        # below.
         # Legacy back-compat: a caller (or a legacy wire payload via
         # deserialize) may hand an ``IntentContextManager`` frame stack. It is
         # NOT stored as a parallel object — its entities fold into the canonical
@@ -785,10 +1336,10 @@ class Session(_SpecSession):
         leaking a ``None`` that breaks ``x in session.<field>``.
         """
         for name in _CANONICAL_LIST_FIELDS:
-            if getattr(self, name, None) is None:
+            if getattr(self, name) is None:
                 setattr(self, name, [])
         for name in _CANONICAL_DICT_FIELDS:
-            if getattr(self, name, None) is None:
+            if getattr(self, name) is None:
                 setattr(self, name, {})
 
     def _context_view(self) -> "_IntentContextView":
@@ -825,12 +1376,74 @@ class Session(_SpecSession):
     @property
     def timezone(self) -> Optional[str]:
         """
-        Return the session's configured timezone code.
+        Return the session's timezone code.
+
+        OVOS-SESSION-1 §3.5: ``location.tz``, when present, MUST be used to
+        resolve wall-clock time for this session. When absent, the consumer
+        falls back to its own deployment-configured timezone (§2.1).
 
         Returns:
-            timezone_code (Optional[str]): Timezone identifier like 'America/Los_Angeles' if set in location preferences, `None` otherwise.
+            timezone_code (Optional[str]): IANA timezone identifier like
+                'America/Los_Angeles', or `None` if neither the session nor
+                the deployment configures one.
         """
-        return self.location_preferences.get('timezone', {}).get('code')
+        return self.location.get('tz') or \
+            Configuration().get("location", {}).get("timezone", {}).get("code")
+
+    @property
+    def location_preferences(self) -> Dict[str, Any]:
+        """DEPRECATED legacy nested view of ``location``.
+
+        Reconstructs the pre-spec mycroft.conf shape (``city``/
+        ``coordinate``/``timezone``) for callers written before
+        OVOS-SESSION-1 §3.5 adopted the flat ``{lat, lon, tz}`` wire shape.
+        ``city``/``state``/``country`` have no slot in the three-key field --
+        they are read from deployment configuration, not from session state.
+        """
+        log_deprecation("Session.location_preferences is a legacy nested "
+                        "view of the canonical OVOS-SESSION-1 §3.5 "
+                        "'location' field ({lat, lon, tz}); use "
+                        "session.location directly",
+                        _NEXT_MAJOR_VERSION)
+        cfg = Configuration().get("location", {}) or {}
+        return {
+            "city": cfg.get("city", {}),
+            "coordinate": {
+                "latitude": self.location.get(
+                    "lat", cfg.get("coordinate", {}).get("latitude")),
+                "longitude": self.location.get(
+                    "lon", cfg.get("coordinate", {}).get("longitude")),
+            },
+            "timezone": self._timezone_view(cfg.get("timezone", {}) or {}),
+        }
+
+    def _timezone_view(self, cfg_timezone: Dict[str, Any]) -> Dict[str, Any]:
+        """The legacy ``timezone`` block, consistent with whoever owns it.
+
+        When the session carries a ``tz``, every field comes from that zone,
+        so ``code``, ``name``, ``offset`` and ``dstOffset`` agree with each
+        other. When it carries none, the reading box's own configured block
+        is returned untouched, which is what a session with no declared
+        position has always resolved to (§2.1).
+        """
+        tz_code = self.location.get("tz")
+        if not tz_code:
+            return dict(cfg_timezone)
+        derived = _timezone_block(tz_code)
+        if derived is not None:
+            return derived
+        # The zone is unknown here. Say so with the code alone rather than
+        # pair it with another zone's offsets.
+        return {"code": tz_code}
+
+    @location_preferences.setter
+    def location_preferences(self, value: Optional[Dict[str, Any]]):
+        log_deprecation("Session.location_preferences is a legacy nested "
+                        "view of the canonical OVOS-SESSION-1 §3.5 "
+                        "'location' field ({lat, lon, tz}); use "
+                        "session.location directly",
+                        _NEXT_MAJOR_VERSION)
+        self.location = _normalize_location_input(value or {}) or {}
 
     # ------------------------------------------------------------------
     # touch() on mutation — lifecycle bookkeeping the canonical class omits.
@@ -1157,13 +1770,31 @@ class Session(_SpecSession):
                                  if mode.get("skill_id") else {}),
             "session_id": self.session_id,
             "context": self._context_view().serialize(),
-            "location": self.location_preferences,
             "system_unit": self.system_unit,
             "time_format": self.time_format,
             "date_format": self.date_format,
             "is_speaking": self.is_speaking,
             "is_recording": self.is_recording,
         })
+        # OVOS-SESSION-1 §3.5/§2.1: the three-key location object, omitted
+        # entirely when none of lat/lon/tz is set (equivalent to omission).
+        if self.location:
+            location = dict(self.location)
+            # the pre-spec nested mycroft.conf shape (city/coordinate/
+            # timezone) is projected alongside the flat keys for one stable
+            # cycle, so a reader still keyed on ``location.timezone.code``
+            # keeps working; _normalize_location_input on the read side
+            # already accepts either shape under the same "location" key
+            if "tz" in location:
+                # No deprecation warning on this side: the projection is a
+                # habit only a READER can have, and the producer cannot act
+                # on a warning about it. Since the origin now stamps its
+                # configured location, warning here would fire on every
+                # serialize of every session.
+                location["timezone"] = {"code": location["tz"]}
+            data["location"] = location
+        else:
+            data.pop("location", None)
         return data
 
     def update_history(self, message: Message = None):
@@ -1196,6 +1827,12 @@ class Session(_SpecSession):
 
         Returns:
             Session: A Session instance reconstructed from the provided data.
+
+        Raises:
+            MalformedSession: the carrier itself is not an object. A malformed
+                legacy ``context`` does NOT raise: per §2.5 it is logged and
+                treated as omitted, like any other malformed field, and the
+                rest of the session is returned.
         """
         data = data or {}
         # Delegate canonical field extraction to the parent: from_dict() applies
@@ -1223,6 +1860,12 @@ class Session(_SpecSession):
         pipeline = canonical_kwargs.pop("pipeline", [])
         blacklisted_skills = canonical_kwargs.pop("blacklisted_skills", [])
         blacklisted_intents = canonical_kwargs.pop("blacklisted_intents", [])
+        # `location` is extracted from the raw wire dict below (it may be the
+        # legacy nested shape, which the canonical parser above already
+        # dropped as unrecognised) and passed on explicitly as
+        # `location_prefs`; drop the canonical-parsed copy so it is not
+        # forwarded twice.
+        canonical_kwargs.pop("location", None)
 
         # legacy back-compat aliases — only seed the canonical handler/response
         # stores from these when the canonical keys were absent. Legacy wire shape
@@ -1242,7 +1885,34 @@ class Session(_SpecSession):
         # modern peer that carries both keys is never overridden (canonical
         # wins, no double-count). ``from_dict`` above already populated
         # ``intent_context`` in ``canonical_kwargs`` when present.
-        context = IntentContextManager.deserialize(data.get("context", {}))
+        try:
+            raw_context = data.get("context", {})
+            if raw_context is None:
+                # An explicit null is an ABSENT context, not a malformed one.
+                # Plenty of serializers emit the key with null rather than
+                # omitting it, and §2.1 normalizes the map to a dict either
+                # way, so rejecting it would fail sessions that are fine.
+                raw_context = {}
+            _validate_legacy_context_shape(raw_context)
+            context = IntentContextManager.deserialize(raw_context)
+        except (AttributeError, TypeError, ValueError) as error:
+            # §2.5 is field-by-field: a malformed field is treated as omitted
+            # and the rest of the session is kept. Every other field here
+            # already behaves that way -- a bad `site_id`, `pipeline` or
+            # `active_skills` logs "treating as omitted" (the canonical parent
+            # does it in ovos_spec_tools.session) and the session survives with
+            # its `session_id` and `lang` intact. `context` was the one
+            # exception, and rejecting the whole carrier for it threw away
+            # fields that parsed perfectly well.
+            #
+            # The parser's own AttributeError/TypeError/ValueError are still
+            # caught, which is the point of catching here at all: unhandled
+            # they escape every caller written for this function and kill a
+            # reader that was only meant to drop one field.
+            LOG.warning(
+                "OVOS-SESSION-1 §2: `context` is malformed (%s); "
+                "treating as omitted", error)
+            context = IntentContextManager()
         location = data.get("location", {})
         system_unit = data.get("system_unit")
         date_format = data.get("date_format")
@@ -1322,18 +1992,50 @@ class _BusSessionManagerMixin:
 
     Adds the bus integration — default-session broadcast, recording / speaking
     state handlers, intent-context sync — and overrides ``get`` / ``update`` /
-    ``reset_default_session`` with the bus-flavoured variants. The folding,
-    ``_store`` and ``sync_message_session`` stamping stay the spec-tools base's.
+    ``reset_default_session`` with the bus-flavoured variants. Which state a
+    read or a write touches, and the ``sync_message_session`` stamping, stay
+    the spec-tools registry's.
     """
     bus = None
+    #: Kept for readers of the pre-spec attribute; the registry (``sessions``)
+    #: is authoritative and this is only ever written to mirror it, never
+    #: read internally. Removed in <_NEXT_MAJOR_VERSION>. Defined here (not
+    #: read off the spec-tools base) so the mirror keeps working once
+    #: spec-tools drops its own copy.
+    default_session: Optional[Session] = None
+
+    @classmethod
+    def get_default_session(cls) -> Session:
+        """Return (materializing once) the singleton for the reserved default id.
+
+        The shared ``sessions`` dict is the single source of truth. The
+        pre-spec ``default_session`` class attribute is mirrored here as a
+        compatibility shim -- see the attribute's own docstring.
+        """
+        sess = cls.sessions.get(DEFAULT_SESSION_ID)
+        if sess is None:
+            # CONSTRUCT, do not deserialize. ``deserialize`` is the rebuild
+            # path: it passes the carrier's ``location`` (``{}`` when the
+            # carrier had none) and so never stamps, which is right for a
+            # session this box received. The default session is not received.
+            # It is the box's own session, originated here, and the one every
+            # message without a carrier takes. OVOS-SESSION-1 §4.1 binds "every
+            # session other than the default session", so the default is the
+            # one case §4.1 never bound, and §3.5 has the origin declare its
+            # configured position. Built through the constructor it takes the
+            # same stamp as any other session this box originates.
+            sess = cls.session_cls(session_id=DEFAULT_SESSION_ID)
+            cls.sessions[DEFAULT_SESSION_ID] = sess
+        cls.default_session = sess
+        return sess
 
     @classmethod
     def _broadcast_default_session(cls, message=None):
         """Emit the legacy ``ovos.session.update_default`` default-session echo."""
         if cls.bus:
-            message = message or Message(SpecMessage.SESSION_SYNC)
-            cls.bus.emit(message.reply("ovos.session.update_default",
-                                       {"session_data": cls.default_session.serialize()}))
+            message = message or Message(LEGACY_SESSION_SYNC)
+            cls.bus.emit(message.reply(LEGACY_SESSION_UPDATE_DEFAULT,
+                                       {"session_data": cls.get_default_session().serialize()}))
 
     @classmethod
     def sync(cls, message=None):
@@ -1351,13 +2053,19 @@ class _BusSessionManagerMixin:
 
     @classmethod
     def connect_to_bus(cls, bus):
+        """Attach the registry to ``bus`` and subscribe its handlers.
+
+        Nothing is announced: no participant pushes a session at another
+        (OVOS-SESSION-2 §2.7). The default session is derived locally from
+        configuration and thereafter converges by adoption from observed
+        traffic.
+        """
         cls.bus = bus
         cls.bus.on("recognizer_loop:record_begin", cls.handle_recording_start)
         cls.bus.on("recognizer_loop:record_end", cls.handle_recording_end)
         cls.bus.on("recognizer_loop:audio_output_start", cls.handle_audio_output_start)
         cls.bus.on("recognizer_loop:audio_output_end", cls.handle_audio_output_end)
-        cls.bus.on(SpecMessage.SESSION_SYNC, cls.handle_session_sync)
-        cls._broadcast_default_session()
+        cls.bus.on(LEGACY_SESSION_SYNC, cls.handle_session_sync)
 
     @classmethod
     def prune_sessions(cls):
@@ -1385,7 +2093,14 @@ class _BusSessionManagerMixin:
         """
         Define and return a new default_session (then broadcast it on the bus)
         """
-        sess = cls.session_cls.deserialize({"session_id": DEFAULT_SESSION_ID})
+        # CONSTRUCT, do not deserialize, for the reason get_default_session
+        # gives: deserialize is the rebuild path for a session this box
+        # RECEIVED, so it never stamps §3.5. A reset replaces the box's own
+        # default, which is originated here, so it takes the stamp like any
+        # other session this box originates. Built the old way, the registry
+        # and the carrier held an unstamped default after every reset, and
+        # ovoscope resets the default session while building a cell.
+        sess = cls.session_cls(session_id=DEFAULT_SESSION_ID)
         cls.sessions[DEFAULT_SESSION_ID] = sess
         cls.default_session = sess
         LOG.info("Default Session reset")
@@ -1417,17 +2132,19 @@ class _BusSessionManagerMixin:
             # this log is dangerous, session may contain things like passwords and access keys
             # this comment is here to avoid reintroducing it by accident
             # LOG.debug(f"replacing default session with: {sess.serialize()}") # DO NOT re-enable in production
-        return cls._store(sess)
+        return _spec_update(cls, sess)
 
     @classmethod
     def get(cls, message: Optional[Message] = None) -> Session:
         """
         Get the active session for a given Message
 
-        Adds the bus-client niceties over the spec-tools base: a
-        ``dig_for_message`` fallback and the legacy ``Session.from_message``
-        extraction (which carries the context ``lang`` onto a session that
-        omits it). Folding onto the shared singleton is the base's job.
+        Adds one bus-client nicety over the spec-tools base — the
+        ``dig_for_message`` fallback. Resolving the carrier to a session is the
+        registry's job and stays there, including whether a read touches stored
+        state at all, and the message is left exactly as it arrived: a read that
+        edited the carrier would make the answer depend on how often it was
+        asked, and the edit would ride onward on every derived message.
 
         @param message: Message to get session for
         @return: Session from message or default_session
@@ -1436,10 +2153,12 @@ class _BusSessionManagerMixin:
         if message is None:
             LOG.debug("No message, use default session")
             return cls.get_default_session()
-        # every session — including the default id — folds onto the one live
-        # object for its id (the wire is value-passing; nothing is owner-only).
-        msg_sess = Session.from_message(message)
-        return cls._store(msg_sess) if msg_sess else cls.get_default_session()
+        if message.context.get("session") is None:
+            LOG.warning(f"No session context in message:{message.msg_type}")
+            LOG.debug(f"Update ovos-bus-client or add `session` to "
+                      f"`message.context` where emitted. "
+                      f"context={message.context}")
+        return _spec_get(cls, message)
 
     @staticmethod
     def touch(message: Message = None):
@@ -1524,35 +2243,78 @@ class _BusSessionManagerMixin:
         event.wait(timeout=timeout)
         cls.bus.remove("recognizer_loop:record_end", handle_rec_end)
 
+    @classmethod
+    def held_session(cls, session_id: str) -> Optional[Session]:
+        """The live Session object this process holds for ``session_id``.
+
+        The default session is the store, which every process holds. A named
+        session is client-owned (OVOS-SESSION-2 §2.5) and the orchestrator is
+        stateless for it (§2.2), so the only named session this process holds
+        is the one its bus client was built with. A different named id seen in
+        passing belongs to another client: there is nothing here to carry its
+        state on, and inventing somewhere to keep it would be the durable
+        cross-utterance state §2.2 forbids.
+
+        @param session_id: session id to resolve
+        @return: the live Session, or None when this process holds none
+        """
+        if session_id in (None, DEFAULT_SESSION_ID):
+            return cls.get_default_session()
+        # the client's own session wins over anything the registry happens to
+        # hold: §2.5 makes the client authoritative, and the registry entry is
+        # at most the utterance-scoped cache older releases keep. The registry
+        # is connected to whatever bus object a process supplies
+        # (MessageBusClient, a test double, or nothing at all), and only a real
+        # client carries the session it was built with.
+        held = getattr(cls.bus, "session", None)
+        if isinstance(held, _SpecSession) and held.session_id == session_id:
+            return held
+        return cls.sessions.get(session_id)
+
     ###############################
     # State tracking events
     @classmethod
+    def _track_audio_state(cls, message, **flags):
+        """Record a client-authoritative audio flag on the session it describes.
+
+        ``is_recording`` / ``is_speaking`` report what a client's own hardware
+        is doing, so OVOS-SESSION-2 §2.5 makes the client the authority and the
+        event only tells this process what happened. Where the flag lands
+        follows who holds the session: the default session is the store and the
+        write goes through ``update`` (§5.1), while a named session lands on the
+        object this process holds for that id, if it holds one at all.
+        """
+        sess = cls.get(message)
+        for attr, value in flags.items():
+            setattr(sess, attr, value)
+        cls.update(sess)
+        held = cls.held_session(sess.session_id)
+        if held is None:
+            LOG.debug(f"not tracking audio state for session "
+                      f"'{sess.session_id}': it belongs to another client")
+        elif held is not sess:
+            for attr, value in flags.items():
+                setattr(held, attr, value)
+
+    @classmethod
     def handle_recording_start(cls, message):
         """track when a session is recording audio"""
-        sess = cls.get(message)
-        sess.is_recording = True
-        cls.update(sess)
+        cls._track_audio_state(message, is_recording=True)
 
     @classmethod
     def handle_recording_end(cls, message):
         """track when a session stops recording audio"""
-        sess = cls.get(message)
-        sess.is_recording = False
-        cls.update(sess)
+        cls._track_audio_state(message, is_recording=False)
 
     @classmethod
     def handle_audio_output_start(cls, message):
         """track when a session is outputting audio"""
-        sess = cls.get(message)
-        sess.is_speaking = True
-        cls.update(sess)
+        cls._track_audio_state(message, is_speaking=True)
 
     @classmethod
     def handle_audio_output_end(cls, message):
         """track when a session stops outputting audio"""
-        sess = cls.get(message)
-        sess.is_speaking = False
-        cls.update(sess)
+        cls._track_audio_state(message, is_speaking=False)
 
     @staticmethod
     def merge_intent_context(target: Dict[str, Any],
@@ -1590,30 +2352,70 @@ class _BusSessionManagerMixin:
 
     @classmethod
     def handle_session_sync(cls, message=None):
-        """OVOS-CONTEXT-1 §5.3 — handle an ``ovos.session.sync`` request.
+        """Handle an ``ovos.session.sync`` request.
 
-        The sync carries the emitter's updated session snapshot in
-        ``Message.context.session`` (the standard session carrier). The
-        singleton resolves the target session and merges the snapshot's
-        ``intent_context`` entry-by-entry onto it (set + null-delete, §5.3),
-        keeping the managed session the authoritative owner of intent
-        context. The merge mutates the working map **in place**: the map
-        object every live view holds keeps its identity, and it stays a dict
-        — never ``None`` — per the in-process SESSION-1 §2.1 normalization.
+        ``ovos.session.sync`` is a pre-spec surface: OVOS-SESSION-2 §7
+        defines no bus topic, and appendix/divergences.md §5.2.1 marks it
+        retired. It is kept for one release cycle for reasons that are NOT
+        the same protocol:
 
-        The legacy default-session echo is emitted only for a **bare**
-        request (no session carrier on the message): a spec-conformant §5.3
-        sync is not a default-session request and triggers no echo.
+        - pre-spec emitters (skills, satellites, the legacy
+          :meth:`SessionManager.sync`) carry the **whole** session, not just
+          ``intent_context`` -- in ``message.data["session"]`` when the
+          producer built the request that way, or in
+          ``message.context.session`` otherwise. When that carried session
+          names the **default** session (no id, or ``"default"``), it is
+          folded onto the default session with the same field-by-field
+          merge the intake fold (:meth:`fold_inbound`, backed by
+          ``_merge_into_default``/``merge_carrier``) uses for every other
+          inbound snapshot -- lang, pipeline, ``intent_context``, and any
+          other modelled field travel together, an omitted field leaves the
+          stored value unchanged, and ``intent_context`` merges entry by
+          entry per OVOS-CONTEXT-1 §5.3, exactly as a normally-received
+          message would fold;
+        - a carried **named** session is OVOS-SESSION-2 §2.2 territory: this
+          process is never pushed someone else's session, so the only named
+          session honoured here is the one it already holds
+          (:meth:`held_session`), and only for the OVOS-CONTEXT-1 §5.3
+          ``intent_context`` set + null-delete entry-by-entry merge -- an
+          unheld named session is another client's state and is ignored;
+        - a **bare** request (no session carrier at all) is the legacy
+          default-session echo and logs a deprecation warning.
+
+        The ``intent_context`` merge mutates the working map **in place**:
+        the map object every live view holds keeps its identity, and it
+        stays a dict -- never ``None`` -- per the in-process SESSION-1 §2.1
+        normalization.
         """
-        carried = message is not None and \
-            isinstance(getattr(message, "context", None), dict) and \
-            "session" in message.context
-        if carried:
-            inbound = Session.from_message(message)
+        raw = None
+        if message is not None:
+            data = getattr(message, "data", None)
+            if isinstance(data, dict) and data.get("session") is not None:
+                raw = data["session"]
+            else:
+                ctx = getattr(message, "context", None)
+                if isinstance(ctx, dict) and "session" in ctx:
+                    raw = ctx["session"]
+        if raw is not None:
+            try:
+                inbound = cls.session_cls.deserialize(raw)
+            except MalformedSession as e:
+                LOG.warning(f"ignoring malformed ovos.session.sync payload: {e}")
+                inbound = None
+            if inbound and inbound.session_id in (None, "", DEFAULT_SESSION_ID):
+                cls._merge_into_default(parse_session_payload(raw))
+                LOG.debug("merged ovos.session.sync default-session payload")
+                return
             if inbound:
-                # a session we have never seen is adopted from the carrier
-                sess = cls.sessions.get(inbound.session_id, inbound)
+                sess = cls.held_session(inbound.session_id)
                 payload = inbound.intent_context
+                if sess is None:
+                    # a named session this process does not hold is another
+                    # client's state (§2.2/§2.5) -- there is nothing to merge
+                    # onto, and keeping it would outlive its utterance
+                    LOG.debug(f"ignoring intent_context sync for unheld "
+                              f"session '{inbound.session_id}'")
+                    return
                 if sess is not inbound and payload:
                     with _CONTEXT_LOCK:
                         if sess.intent_context is None:
@@ -1625,6 +2427,10 @@ class _BusSessionManagerMixin:
         else:
             # legacy: a bare ``ovos.session.sync`` *requests* the current
             # default session; echo it back.
+            log_deprecation("ovos.session.sync (bare default-session request) "
+                            "is a pre-spec surface retired by OVOS-SESSION-2 "
+                            "§2.7 and will stop being served",
+                            _NEXT_MAJOR_VERSION)
             cls._broadcast_default_session(message)
 
     # legacy alias — ``ovos.session.sync`` historically routed here to echo

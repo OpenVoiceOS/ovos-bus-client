@@ -2,6 +2,7 @@
 Session methods, SessionManager handlers/utilities."""
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
@@ -13,7 +14,6 @@ from ovos_bus_client.session import (IntentContextManager,
 
 def _reset_session_manager():
     default = Session("default")
-    SessionManager.default_session = default
     SessionManager.sessions = {"default": default}
     SessionManager.bus = None
 
@@ -115,9 +115,19 @@ class TestSessionLifecycle(TestCase):
         self.assertEqual(s.timezone, "Europe/Lisbon")
 
     def test_timezone_none_when_missing(self):
-        # explicitly empty timezone block to bypass any global config defaults
-        s = Session(location_prefs={"timezone": {}})
-        self.assertIsNone(s.timezone)
+        # Pre-spec pin: this used to assert that an explicit-but-empty legacy
+        # nested `location_prefs` bypassed the deployment config default by
+        # being STORED as the empty session state. Under OVOS-SESSION-1
+        # §3.5/§4.1 the deployment default for `location` is itself a
+        # deployment-configured value, so it is never materialized into
+        # `self.location` -- the fallback happens at READ time only, exactly
+        # like this case: `self.location` stays `{}` and `timezone` falls
+        # back to whatever `Configuration()` reports (here, nothing).
+        with patch("ovos_bus_client.session.Configuration", return_value={}):
+            s = Session(location_prefs={"timezone": {}})
+            self.assertEqual(s.location, {})
+            self.assertIsNone(s.timezone)
+            self.assertEqual(s.location, {}, "read must not mutate stored state")
 
     def test_active_property(self):
         s = Session()
@@ -208,16 +218,22 @@ class TestSessionSerialization(TestCase):
         _reset_session_manager()
 
     def test_serialize_includes_all_keys(self):
+        # OVOS-SESSION-1 §3.5 `location` is client-owned, and this Session is
+        # the origin, so it declares the deployment-configured value on the
+        # wire (ruling T-2292 on §4.1). §4.1 binds the OTHER construction --
+        # a session rebuilt from a received carrier -- and that one is pinned
+        # in test_session_location.py.
         s = Session("sid", lang="pt-pt", site_id="kitchen", persona_id="p1",
                     blacklisted_skills=["bad.skill"],
                     blacklisted_intents=["bad:intent"])
         d = s.serialize()
         for key in ["active_skills", "utterance_states", "session_id",
                     "persona_id", "lang", "context", "site_id", "pipeline",
-                    "location", "system_unit", "time_format", "date_format",
+                    "system_unit", "time_format", "date_format",
                     "is_speaking", "is_recording", "blacklisted_skills",
                     "blacklisted_intents"]:
             self.assertIn(key, d)
+        self.assertIn("location", d)
         self.assertEqual(d["session_id"], "sid")
         self.assertEqual(d["persona_id"], "p1")
         self.assertEqual(d["site_id"], "kitchen")
@@ -315,17 +331,20 @@ class TestSessionManager(TestCase):
         sess = SessionManager.get(msg)
         self.assertEqual(sess.session_id, "default")
 
-    def test_get_registers_non_default_session(self):
+    def test_get_resolves_non_default_session(self):
         s = Session("k")
         msg = Message("t", context={"session": s.serialize()})
         sess = SessionManager.get(msg)
         self.assertEqual(sess.session_id, "k")
-        self.assertIn("k", SessionManager.sessions)
+        # a named session is client-owned (OVOS-SESSION-2 §2.2); reading one
+        # off a message leaves no cross-utterance state behind
+        self.assertNotIn("k", SessionManager.sessions)
 
     def test_update_stores_session(self):
         s = Session("upd")
-        SessionManager.update(s)
-        self.assertIs(SessionManager.sessions["upd"], s)
+        self.assertIs(SessionManager.update(s), s)
+        # §2.2: no orchestrator state for a named session, not even briefly
+        self.assertNotIn("upd", SessionManager.sessions)
 
     def test_update_make_default(self):
         # "default" is a singleton: make_default folds the snapshot onto the
@@ -334,7 +353,7 @@ class TestSessionManager(TestCase):
         s = Session("foo")
         canonical = SessionManager.update(s, make_default=True)
         self.assertEqual(s.session_id, "default")
-        self.assertIs(SessionManager.default_session, canonical)
+        self.assertIs(SessionManager.get_default_session(), canonical)
         self.assertIs(SessionManager.sessions["default"], canonical)
 
     def test_update_raises_on_none(self):
@@ -342,13 +361,13 @@ class TestSessionManager(TestCase):
             SessionManager.update(None)
 
     def test_touch_updates_default_when_no_message(self):
-        before = SessionManager.default_session.touch_time
-        SessionManager.default_session.touch_time = before - 100
+        before = SessionManager.get_default_session().touch_time
+        SessionManager.get_default_session().touch_time = before - 100
         SessionManager.touch()
-        self.assertGreater(SessionManager.default_session.touch_time, before - 100)
+        self.assertGreater(SessionManager.get_default_session().touch_time, before - 100)
 
     def test_reset_default_session_creates_fresh(self):
-        old = SessionManager.default_session
+        old = SessionManager.get_default_session()
         new = SessionManager.reset_default_session()
         self.assertIsNot(new, old)
         self.assertEqual(new.session_id, "default")
@@ -364,7 +383,7 @@ class TestSessionManager(TestCase):
 
     def test_is_speaking_default(self):
         self.assertFalse(SessionManager.is_speaking())
-        sess = SessionManager.default_session
+        sess = SessionManager.get_default_session()
         sess.is_speaking = True
         SessionManager.update(sess)
         self.assertTrue(SessionManager.is_speaking())
@@ -373,22 +392,61 @@ class TestSessionManager(TestCase):
         self.assertFalse(SessionManager.is_recording())
 
     def test_handle_recording_start_and_end(self):
-        s = Session("rec-1")
+        # the flag lands on the default store, which every process holds
         msg = Message("recognizer_loop:record_begin",
-                      context={"session": s.serialize()})
+                      context={"session": Session("default").serialize()})
         SessionManager.handle_recording_start(msg)
-        self.assertTrue(SessionManager.sessions["rec-1"].is_recording)
+        self.assertTrue(SessionManager.get_default_session().is_recording)
         SessionManager.handle_recording_end(msg)
-        self.assertFalse(SessionManager.sessions["rec-1"].is_recording)
+        self.assertFalse(SessionManager.get_default_session().is_recording)
+
+    def test_handle_recording_tracks_the_session_this_process_holds(self):
+        # OVOS-SESSION-2 §2.5: is_recording is client-authoritative, so a named
+        # session's flag lands on the object this process holds for that id
+        held = Session("rec-1")
+        SessionManager.bus = SimpleNamespace(session=held)
+        try:
+            msg = Message("recognizer_loop:record_begin",
+                          context={"session": Session("rec-1").serialize()})
+            SessionManager.handle_recording_start(msg)
+            self.assertTrue(held.is_recording)
+            SessionManager.handle_recording_end(msg)
+            self.assertFalse(held.is_recording)
+        finally:
+            SessionManager.bus = None
+
+    def test_handle_recording_ignores_another_clients_session(self):
+        held = Session("mine")
+        SessionManager.bus = SimpleNamespace(session=held)
+        try:
+            SessionManager.handle_recording_start(
+                Message("recognizer_loop:record_begin",
+                        context={"session": Session("theirs").serialize()}))
+            self.assertFalse(held.is_recording)
+            self.assertIsNone(SessionManager.held_session("theirs"))
+        finally:
+            SessionManager.bus = None
 
     def test_handle_audio_output_start_and_end(self):
-        s = Session("aud-1")
         msg = Message("recognizer_loop:audio_output_start",
-                      context={"session": s.serialize()})
+                      context={"session": Session("default").serialize()})
         SessionManager.handle_audio_output_start(msg)
-        self.assertTrue(SessionManager.sessions["aud-1"].is_speaking)
+        self.assertTrue(SessionManager.get_default_session().is_speaking)
         SessionManager.handle_audio_output_end(msg)
-        self.assertFalse(SessionManager.sessions["aud-1"].is_speaking)
+        self.assertFalse(SessionManager.get_default_session().is_speaking)
+
+    def test_handle_audio_output_tracks_the_session_this_process_holds(self):
+        held = Session("aud-1")
+        SessionManager.bus = SimpleNamespace(session=held)
+        try:
+            msg = Message("recognizer_loop:audio_output_start",
+                          context={"session": Session("aud-1").serialize()})
+            SessionManager.handle_audio_output_start(msg)
+            self.assertTrue(held.is_speaking)
+            SessionManager.handle_audio_output_end(msg)
+            self.assertFalse(held.is_speaking)
+        finally:
+            SessionManager.bus = None
 
     def test_sync_emits_when_bus_attached(self):
         bus = MagicMock()
@@ -419,7 +477,7 @@ class TestSessionManager(TestCase):
                 "ovos.session.sync",
             ]:
                 self.assertIn(event, registered)
-            self.assertTrue(bus.emit.called)
+            self.assertFalse(bus.emit.called)
         finally:
             SessionManager.bus = None
 
@@ -435,7 +493,7 @@ class TestSessionManager(TestCase):
     def test_wait_while_speaking_not_speaking_returns_immediately(self):
         SessionManager.bus = MagicMock()
         try:
-            sess = SessionManager.default_session
+            sess = SessionManager.get_default_session()
             sess.is_speaking = False
             SessionManager.update(sess)
             SessionManager.wait_while_speaking(timeout=0.01)
@@ -446,7 +504,7 @@ class TestSessionManager(TestCase):
         """Bool timeout triggers a warning branch — patch Event.wait so we
         don't actually block on the 15-second fallback."""
         SessionManager.bus = MagicMock()
-        sess = SessionManager.default_session
+        sess = SessionManager.get_default_session()
         sess.is_speaking = True
         SessionManager.update(sess)
         try:

@@ -88,7 +88,6 @@ class TestSessionExtra(TestCase):
 class TestSessionManagerExtra(TestCase):
     def setUp(self):
         default = Session("default")
-        SessionManager.default_session = default
         SessionManager.sessions = {"default": default}
         SessionManager.bus = None
 
@@ -101,6 +100,35 @@ class TestSessionManagerExtra(TestCase):
             self.assertTrue(bus.emit.called)
         finally:
             SessionManager.bus = None
+
+    def test_broadcast_default_session_without_mirror_attribute(self):
+        # a fresh process never wrote the `default_session` mirror -- the
+        # broadcast must read the store via get_default_session(), not raise
+        # AttributeError on a class attribute that was never set.
+        if hasattr(SessionManager, "default_session"):
+            delattr(SessionManager, "default_session")
+        bus = MagicMock()
+        SessionManager.bus = bus
+        try:
+            SessionManager._broadcast_default_session()
+            self.assertTrue(bus.emit.called)
+        finally:
+            SessionManager.bus = None
+
+    def test_default_session_mirror_owned_by_bus_client(self):
+        # ovos-bus-client owns this pre-spec `default_session` mirror -- it
+        # must keep tracking the registry through get/reset even if the
+        # spec-tools base this grafts onto no longer defines the attribute
+        # at all (simulated here by deleting it before each call).
+        if hasattr(SessionManager, "default_session"):
+            delattr(SessionManager, "default_session")
+        sess = SessionManager.get_default_session()
+        self.assertIs(SessionManager.default_session, sess)
+
+        delattr(SessionManager, "default_session")
+        new_sess = SessionManager.reset_default_session()
+        self.assertIs(SessionManager.default_session, new_sess)
+        self.assertIsNot(new_sess, sess)
 
 
 class TestFromMessageLangFallback(TestCase):
