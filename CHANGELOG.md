@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.11.30a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.30a1) (2026-12-04)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.29a1...2.11.30a1)
+
+**Merged pull requests:**
+
+- fix: reconnect after the server closes the connection with a close frame [\#398](https://github.com/OpenVoiceOS/ovos-bus-client/pull/398) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- feat\(gui\): GUI Messages carry the originating context with skill\_id, and persist [\#397](https://github.com/OpenVoiceOS/ovos-bus-client/pull/397) ([mikejgray](https://github.com/mikejgray))
+- fix: tolerate a malformed intent context in Session.deserialize [\#372](https://github.com/OpenVoiceOS/ovos-bus-client/pull/372) ([goldyfruit](https://github.com/goldyfruit))
+
 ## [2.11.29a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.29a1) (2026-10-21)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.28a1...2.11.29a1)
@@ -338,15 +348,15 @@
 
 ## [2.8.7a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.7a1) (2026-08-31)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a1...2.8.7a1)
-
-## [2.8.6a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a1) (2026-08-31)
-
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a2...2.8.6a1)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a2...2.8.7a1)
 
 ## [2.8.5a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.5a2) (2026-08-31)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a1...2.8.5a2)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a1...2.8.5a2)
+
+## [2.8.6a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a1) (2026-08-31)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a1...2.8.6a1)
 
 **Merged pull requests:**
 
@@ -365,17 +375,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.4a1...2.8.4a2)
 
-**Merged pull requests:**
-
-- docs: prerelease-quirks changelog [\#290](https://github.com/OpenVoiceOS/ovos-bus-client/pull/290) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.8.4a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.4a1) (2026-08-14)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.3a1...2.8.4a1)
-
-**Merged pull requests:**
-
-- fix: gate the namespace wire twin behind an escape-hatch flag [\#288](https://github.com/OpenVoiceOS/ovos-bus-client/pull/288) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.8.3a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.3a1) (2026-08-14)
 
