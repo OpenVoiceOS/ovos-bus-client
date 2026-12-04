@@ -137,10 +137,12 @@ details and the multi-handler `collect_responses` flow.
 | Call | Effect |
 |---|---|
 | `bus.close()` | Initiate disconnect; safe to call multiple times (`client.py:365`). |
-| Socket dropped by server | `on_close` clears `connected_event`. `run_forever` returns. |
+| Connection closed by the server | `on_close` clears `connected_event`, emits `close` and schedules a reconnect (see below). |
 | `on_error` | Clears `connected_event`, closes the client and schedules a reconnect (see below). |
 
-`MessageBusClient` auto-reconnects on any socket error (`on_error`). The
+`MessageBusClient` auto-reconnects on any socket error (`on_error`) and when
+the server closes the connection with a close frame (`on_close`). Only
+`bus.close()` stops it. The
 reconnect itself runs in `run_forever()`'s loop, on the receive thread, once
 the failed websocket has unwound: the loop waits out the backoff, emits
 `reconnecting`, then calls `create_client()` and runs the new websocket at

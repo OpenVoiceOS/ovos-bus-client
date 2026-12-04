@@ -667,6 +667,9 @@ class MessageBusClient:
             self.emitter.emit("close")
         except RuntimeError as e:
             LOG.debug(f'Emitter refused close event during shutdown: {e}')
+        # websocket-client older than 1.9.1 reports a close frame from the
+        # server here only, with no on_error call.
+        self._schedule_reconnect()
 
     def on_error(self, *args):
         """
@@ -711,9 +714,12 @@ class MessageBusClient:
         except Exception as e:
             LOG.error(f'Exception closing websocket at {self.client.url}: {e}')
 
-        if self._closing:
-            return
+        self._schedule_reconnect()
 
+    def _schedule_reconnect(self) -> None:
+        """Ask run_forever() to reconnect, once for each disconnect."""
+        if self._closing or self._reconnect_delay is not None:
+            return
         delay = self._next_reconnect_delay()
         LOG.warning("Message Bus Client "
                     "will reconnect in %.1f seconds.", delay)
