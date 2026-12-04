@@ -9,6 +9,13 @@ This file resets at the next stable release. At that point its contents
 become upgrade notes for the `1.5.0 -> next-stable` jump, and a new, empty
 quirks log starts.
 
+## 2.11.29a2
+
+`MessageBusClient` reconnects after the server closes the connection with a
+close frame. With `websocket-client` older than 1.9.1 the receive thread
+ended instead and the client stayed offline until the process restarted.
+`bus.close()` is the one call that stops the reconnect loop.
+
 ## 2.11.29a1
 
 `MessageBusClient.remove_all_listeners(event_name)` releases the dedup
