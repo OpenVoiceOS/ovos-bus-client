@@ -18,18 +18,12 @@ import time
 
 
 class MessageCollector:
-    """Collect multiple response.
+    """Send a message and collect the responses of every handler.
 
-    This class encapsulates the logic for collecting messages from
-    multiple handlers returning the list of all answers.
-
-    Argunments:
-        bus: Bus to check for messages on
-        message (Message): message to send
-        min_timeout (int/float): Minimum time to wait for a response
-        max_timeout (int/float): Maximum allowed time to wait for an answer
-        direct_return_func (callable): Optional function for allowing an
-            early return (not all registered handlers need to respond)
+    Waits ``min_timeout`` seconds for handlers to register, then until each
+    registered handler answered or its own timeout passed, and never longer
+    than ``max_timeout``. ``direct_return_func`` gets each response and ends
+    the wait early when it returns True.
     """
     def __init__(self, bus, message,
                  min_timeout, max_timeout,
@@ -40,7 +34,6 @@ class MessageCollector:
         self.max_timeout = max_timeout
         self.direct_return_func = direct_return_func or (lambda msg: False)
 
-        # Create an unique id for the collection
         self.collect_id = str(uuid4())
         self.handlers = {}
         self.responses = {}
@@ -56,21 +49,17 @@ class MessageCollector:
         return self
 
     def __next__(self):
-        msg = Queue.get()
+        msg = self.queue.get()
         if msg is not None:
             return msg
-        else:
-            raise StopIteration
+        self.queue.put(None)  # later calls end the iteration too
+        raise StopIteration
 
     def on_response(self, callback_func):
         self.on_response_callback = callback_func
 
     def _register_handler(self, msg):
-        """Handler for registration of collection handler.
-
-        Args:
-            msg: Message from handler.
-        """
+        """Record a handler that announced itself with a ``.handling`` message."""
         handler_id = msg.data['handler']
         timeout = msg.data['timeout']
         with self.lock:
@@ -80,57 +69,37 @@ class MessageCollector:
                 self.handlers[handler_id] = previous_timeout + timeout
 
     def _receive_response(self, msg):
-        """Handler for capturing final response from a handler.
-
-        Args:
-            msg: Message with collect handler's response.
-        """
+        """Record the ``.response`` message of a handler."""
         with self.lock:
             if msg.data['query'] == self.collect_id:
                 self.queue.put(msg)
                 self.responses[msg.data['handler']] = msg
                 self.handlers[msg.data['handler']] = 0  # Reset timeout
-                # If all registered handlers have responded with an answer
-                # or a VERY good answer has been found indicate end of wait.
                 all_collected = len(self.responses) == len(self.handlers)
                 if (all_collected or self.direct_return_func(msg)):
-                    self.queue.put(None)
                     self.all_collected.set()
 
         if self.on_response_callback:
             self.on_response_callback(msg)
 
-    def _setup_collection_handlers(self):
-        """Create messages for handling and responses."""
+    def start(self):
+        """Send the request and wait ``min_timeout`` for handlers to register."""
         base_msg_type = self.message.msg_type
         self.bus.on(base_msg_type + '.handling', self._register_handler)
         self.bus.on(base_msg_type + '.response', self._receive_response)
-
-    def _teardown_collection_handlers(self):
-        """Remove all registered handlers for response collection."""
-        base_msg_type = self.message.msg_type
-        self.bus.remove(base_msg_type + '.handling', self._register_handler)
-        self.bus.remove(base_msg_type + '.response', self._receive_response)
-
-    def start(self):
-        """Send collection request.
-
-        Register handler to capture handlers trying to provide answer.
-        """
-        self._setup_collection_handlers()
         self.bus.emit(self.message)
         self.start_time = time.monotonic()
 
         time.sleep(self.min_timeout)
 
     def collect(self):
-        """Emit message and wait for handlers to finish."""
+        """Send the request and return the list of responses."""
         self.start()
-        if len(self.handlers) == 0:
-            # No handlers has registered to answer the query
-            result = []
-        else:
+        if self.handlers:
             result = self._wait_for_registered_handlers()
+        else:
+            result = []
+            self.queue.put(None)
 
         self.shutdown()
         return result
@@ -140,19 +109,14 @@ class MessageCollector:
         self._wait_for_registered_handlers()
 
     def _wait_for_registered_handlers(self):
-        """
-        Wait until all handlers have sent a response or the timeout is reached.
-        """
-        # Reset the all_collected event if needed.
-        # May be set if the first registered message replies immediately before
-        # any other handlers has registered.
+        # The event can be set already: the first handler can answer before
+        # the others register.
         # TODO: check early return criteria
         with self.lock:
             all_collected = len(self.responses) == len(self.handlers)
             if not all_collected:
                 self.all_collected.clear()
 
-        # Wait until all handlers have responded or timeout is reached
         time_waited = self.min_timeout
         remaining_timeout = max(self.handlers.values()) - time_waited
         while remaining_timeout > 0.0 and time_waited < self.max_timeout:
@@ -163,10 +127,11 @@ class MessageCollector:
             remaining_timeout = max(self.handlers.values()) - time_waited
 
         self.queue.put(None)
-        return [self.responses[key] for key in self.responses]
+        return list(self.responses.values())
 
     def shutdown(self):
-        """Shutdown the object, stop waiting for further responses."""
-        self._teardown_collection_handlers()
-        if self.on_response_callback:
-            self.on_response_callback = None
+        """Remove the listeners and the response callback."""
+        base_msg_type = self.message.msg_type
+        self.bus.remove(base_msg_type + '.handling', self._register_handler)
+        self.bus.remove(base_msg_type + '.response', self._receive_response)
+        self.on_response_callback = None
