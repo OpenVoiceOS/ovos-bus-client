@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.31a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.31a1) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.30a2...2.11.31a1)
+
+**Merged pull requests:**
+
+- fix: ssl config, collector iteration, context removal, \_\_all\_\_ and a flaky test [\#408](https://github.com/OpenVoiceOS/ovos-bus-client/pull/408) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.30a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.30a2) (2026-12-05)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.30a1...2.11.30a2)
@@ -348,15 +356,15 @@
 
 ## [2.9.0a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.9.0a1) (2026-08-31)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a2...2.9.0a1)
-
-## [2.8.6a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a2) (2026-08-31)
-
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.7a1...2.8.6a2)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.7a1...2.9.0a1)
 
 ## [2.8.7a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.7a1) (2026-08-31)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a2...2.8.7a1)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a2...2.8.7a1)
+
+## [2.8.6a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a2) (2026-08-31)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a2...2.8.6a2)
 
 ## [2.8.5a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.5a2) (2026-08-31)
 
@@ -365,11 +373,6 @@
 ## [2.8.6a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a1) (2026-08-31)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a1...2.8.6a1)
-
-**Merged pull requests:**
-
-- docs: add AGENTS.md with the conventions for coding agents [\#296](https://github.com/OpenVoiceOS/ovos-bus-client/pull/296) ([JarbasAl](https://github.com/JarbasAl))
-- fix: make close\(\) stop a client that is reconnecting [\#295](https://github.com/OpenVoiceOS/ovos-bus-client/pull/295) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.8.5a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.5a1) (2026-08-31)
 
