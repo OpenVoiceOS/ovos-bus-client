@@ -380,9 +380,31 @@ class IntentContextManager:
         self.frame_stack = []
 
     def remove_context(self, context_id: str):
-        self.frame_stack = [(f, t) for (f, t) in self.frame_stack
-                            if context_id not in
-                            [value for value, _ in f.entities[0].get('data', [])]]
+        """Remove the entities of the context named ``context_id``.
+
+        A frame that has no entity left is dropped.
+        """
+        frame_stack = []
+        for frame, timestamp in self.frame_stack:
+            kept = [e for e in frame.entities
+                    if self._context_name(e) != context_id]
+            if len(kept) == len(frame.entities):
+                frame_stack.append((frame, timestamp))
+            elif kept:
+                frame.entities = kept
+                frame_stack.append((frame, timestamp))
+        self.frame_stack = frame_stack
+
+    @staticmethod
+    def _context_name(entity: Dict) -> Optional[str]:
+        """The context name of an entity: ``data`` is ``[(word, name)]`` or the name."""
+        data = entity.get('data')
+        if isinstance(data, str):
+            return data
+        if isinstance(data, (list, tuple)) and data \
+                and isinstance(data[0], (list, tuple)) and len(data[0]) >= 2:
+            return data[0][1]
+        return None
 
     def inject_context(self, entity: Dict, metadata: Dict = None):
         """Add ``entity`` to the top frame when its metadata matches, else to a new top frame."""
