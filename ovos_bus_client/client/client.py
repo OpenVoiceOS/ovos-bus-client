@@ -1265,8 +1265,10 @@ class MessageBusClient:
         # the dedup layer (whose registration is keyed by the collector wrapper,
         # not the public func).
         target = self.wrapped_funcs.get(func, func)
-        if target in self._dedup_registrations:
-            regs = self._dedup_registrations[target]
+        regs = self._dedup_registrations.get(target)
+        # A handler on a migrated topic is also a key here: only a registration
+        # for this event_name is a dedup removal, anything else is a plain one.
+        if regs and any(ev == event_name for ev, _ in regs):
             for ev, wrapped in [r for r in regs if r[0] == event_name]:
                 self._remove_normal(ev, wrapped)
                 regs.remove((ev, wrapped))
