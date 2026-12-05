@@ -1,5 +1,7 @@
 """Iterating a MessageCollector yields the queued responses until the None sentinel."""
+import threading
 import unittest
+from unittest.mock import MagicMock
 
 from ovos_bus_client.client.collector import MessageCollector
 from ovos_bus_client.message import Message
@@ -23,6 +25,34 @@ class TestCollectorIteration(unittest.TestCase):
         c.queue.put(None)
         with self.assertRaises(StopIteration):
             next(c)
+
+    def test_later_next_calls_keep_raising_stop_iteration(self):
+        c = MessageCollector(None, Message("x"), 1, 2)
+        c.queue.put(None)
+        for _ in range(3):
+            self.assertEqual(_run(lambda: next(c)), StopIteration)
+
+    def test_collect_without_handlers_ends_iteration(self):
+        c = MessageCollector(MagicMock(), Message("x"), 0, 0.1)
+        self.assertEqual(c.collect(), [])
+        self.assertEqual(_run(lambda: list(c)), [])
+
+
+def _run(func, timeout=5):
+    """Run ``func`` on a thread so a hang fails the test instead of the suite."""
+    out = []
+
+    def target():
+        try:
+            out.append(func())
+        except StopIteration as e:
+            out.append(type(e))
+
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    t.join(timeout)
+    assert not t.is_alive(), "call blocked"
+    return out[0]
 
 
 if __name__ == "__main__":

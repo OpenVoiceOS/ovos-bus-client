@@ -52,8 +52,8 @@ class MessageCollector:
         msg = self.queue.get()
         if msg is not None:
             return msg
-        else:
-            raise StopIteration
+        self.queue.put(None)  # later calls end the iteration too
+        raise StopIteration
 
     def on_response(self, callback_func):
         self.on_response_callback = callback_func
@@ -100,6 +100,7 @@ class MessageCollector:
             result = self._wait_for_registered_handlers()
         else:
             result = []
+            self.queue.put(None)
 
         self.shutdown()
         return result
