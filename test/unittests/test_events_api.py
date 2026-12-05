@@ -164,3 +164,30 @@ class TestShutdown(TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSharedTopicWithIntent(TestCase):
+    """A skill's intent and its scheduled event can share `<skill_id>:<name>`."""
+
+    def setUp(self):
+        from ovos_utils.fakebus import FakeBus
+        self.bus = FakeBus()
+        self.topic = "my.skill:laugh"
+        self.calls = []
+        self.bus.on(self.topic, lambda m: self.calls.append("intent"))
+        self.api = EventSchedulerInterface(bus=self.bus, skill_id="my.skill")
+
+    def test_cancel_keeps_the_intent_handler(self):
+        self.api.schedule_repeating_event(
+            lambda m: self.calls.append("sched"), when=10, interval=10,
+            name="laugh")
+        self.api.cancel_scheduled_event("laugh")
+        self.bus.emit(Message(self.topic))
+        self.assertEqual(self.calls, ["intent"])
+
+    def test_one_shot_fire_keeps_the_intent_handler(self):
+        self.api.schedule_event(lambda m: self.calls.append("sched"), when=10,
+                                name="laugh")
+        self.bus.emit(Message(self.topic))
+        self.bus.emit(Message(self.topic))
+        self.assertEqual(self.calls, ["intent", "sched", "intent"])
