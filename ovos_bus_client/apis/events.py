@@ -48,6 +48,18 @@ class EventSchedulerInterface(SchedulerClient):
         # TODO: Is a null name valid or should it raise an exception?
         return self.skill_id + ':' + (name or '')
 
+    def _remove_own_handlers(self, unique_name: str) -> bool:
+        """Remove the handlers this interface registered under ``unique_name``.
+
+        An intent of the same skill can share the topic, so EventContainer.remove,
+        which drops every listener of the topic, must not be used.
+        """
+        own = [entry for entry in self.events.events if entry[0] == unique_name]
+        for entry in own:
+            self.bus.remove(*entry)
+            self.events.events.remove(entry)
+        return bool(own)
+
     def _schedule_event(self, handler: Callable[..., None],
                         when: Union[datetime, int, float],
                         data: Optional[dict],
@@ -91,7 +103,16 @@ class EventSchedulerInterface(SchedulerClient):
                           f'{e}')
 
         wrapped = create_basic_wrapper(handler, on_error)
-        self.events.add(unique_name, wrapped, once=not repeat_interval)
+        if repeat_interval:
+            self.events.add(unique_name, wrapped)
+        else:
+            def once_wrapper(message):
+                # removed before the call, so the handler may re-schedule itself;
+                # a wrapper that an earlier one already removed does not run
+                if self._remove_own_handlers(unique_name):
+                    wrapped(message)
+
+            self.events.add(unique_name, once_wrapper)
         event_data = {'time': when.timestamp(),  # Epoch timestamp
                       'event': unique_name,
                       'repeat': repeat_interval,
@@ -189,7 +210,7 @@ class EventSchedulerInterface(SchedulerClient):
         data = {'event': unique_name}
         if name in self.scheduled_repeats:
             self.scheduled_repeats.remove(name)
-        if self.events.remove(unique_name):
+        if self._remove_own_handlers(unique_name):
             message = self._get_source_message()
             self.bus.emit(message.forward(topics.LEGACY_REMOVE, data))
 
