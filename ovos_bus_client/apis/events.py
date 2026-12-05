@@ -107,9 +107,10 @@ class EventSchedulerInterface(SchedulerClient):
             self.events.add(unique_name, wrapped)
         else:
             def once_wrapper(message):
-                # before the call, so the handler may re-schedule itself
-                self._remove_own_handlers(unique_name)
-                wrapped(message)
+                # removed before the call, so the handler may re-schedule itself;
+                # a wrapper that an earlier one already removed does not run
+                if self._remove_own_handlers(unique_name):
+                    wrapped(message)
 
             self.events.add(unique_name, once_wrapper)
         event_data = {'time': when.timestamp(),  # Epoch timestamp

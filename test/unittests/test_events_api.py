@@ -162,10 +162,6 @@ class TestShutdown(TestCase):
         self.assertEqual(api.scheduled_repeats, [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestSharedTopicWithIntent(TestCase):
     """A skill's intent and its scheduled event can share `<skill_id>:<name>`."""
 
@@ -191,3 +187,15 @@ class TestSharedTopicWithIntent(TestCase):
         self.bus.emit(Message(self.topic))
         self.bus.emit(Message(self.topic))
         self.assertEqual(self.calls, ["intent", "sched", "intent"])
+
+    def test_same_name_scheduled_twice_fires_once(self):
+        for label in ("old", "new"):
+            self.api.schedule_event(
+                lambda m, label=label: self.calls.append(label), when=10,
+                name="laugh")
+        self.bus.emit(Message(self.topic))
+        self.assertEqual(self.calls, ["intent", "old"])
+
+
+if __name__ == "__main__":
+    unittest.main()
