@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.34a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.34a1) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.33a1...2.11.34a1)
+
+**Merged pull requests:**
+
+- fix: remove a plain-topic listener when the handler is also on a migrated topic [\#417](https://github.com/OpenVoiceOS/ovos-bus-client/pull/417) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.33a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.33a1) (2026-12-05)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.32a1...2.11.33a1)
@@ -365,10 +373,6 @@
 ## [2.9.1a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.9.1a1) (2026-09-01)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.9.0a1...2.9.1a1)
-
-**Merged pull requests:**
-
-- fix: allow ovos-config 3.x [\#302](https://github.com/OpenVoiceOS/ovos-bus-client/pull/302) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.9.0a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.9.0a1) (2026-08-31)
 
