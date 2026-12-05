@@ -49,11 +49,11 @@ class MessageCollector:
         return self
 
     def __next__(self):
-        msg = Queue.get()
+        msg = self.queue.get()
         if msg is not None:
             return msg
-        else:
-            raise StopIteration
+        self.queue.put(None)  # later calls end the iteration too
+        raise StopIteration
 
     def on_response(self, callback_func):
         self.on_response_callback = callback_func
@@ -77,7 +77,6 @@ class MessageCollector:
                 self.handlers[msg.data['handler']] = 0  # Reset timeout
                 all_collected = len(self.responses) == len(self.handlers)
                 if (all_collected or self.direct_return_func(msg)):
-                    self.queue.put(None)
                     self.all_collected.set()
 
         if self.on_response_callback:
@@ -100,6 +99,7 @@ class MessageCollector:
             result = self._wait_for_registered_handlers()
         else:
             result = []
+            self.queue.put(None)
 
         self.shutdown()
         return result
