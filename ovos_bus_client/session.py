@@ -985,7 +985,7 @@ class Session(_SpecSession):
             active_handlers = self._pairs_to_handler_objects(active_skills)
         # a legacy {skill_id: "response"} entry becomes the holder
         if response_mode is None and utterance_states:
-            ttl = config.get("converse", {}).get("response_timeout", 300)
+            ttl = config.get("skills", {}).get("converse", {}).get("response_timeout", 300)
             for skill_id, state in utterance_states.items():
                 if state == UtteranceState.RESPONSE.value:
                     response_mode = {"skill_id": skill_id,
@@ -1314,7 +1314,7 @@ class Session(_SpecSession):
 
     def enable_response_mode(self, skill_id: str):
         """Back-compat `set_response_mode` with the configured TTL."""
-        ttl = Configuration().get("converse", {}).get("response_timeout", 300)
+        ttl = Configuration().get("skills", {}).get("converse", {}).get("response_timeout", 300)
         self.set_response_mode(skill_id, time.time() + ttl)
 
     def disable_response_mode(self, skill_id: str):
