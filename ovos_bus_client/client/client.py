@@ -538,6 +538,9 @@ class MessageBusClient:
         # Serialises close() against run_forever()'s client replacement, so
         # close() cannot land between create_client() and the assignment.
         self._client_lock = Lock()
+        # websocket-client < 1.1 does not lock writes unless a ping interval
+        # is set; frames from concurrent emit() calls would interleave.
+        self._send_lock = Lock()
         self._run_thread = None
         self.wrapped_funcs = {}
         # namespace translation on emit (orthogonal, both ON by default during
@@ -980,7 +983,8 @@ class MessageBusClient:
                               f"dropped total)")
             return
         try:
-            self.client.send(msg)
+            with self._send_lock:
+                self.client.send(msg)
         except WebSocketConnectionClosedException:
             LOG.warning(f'Could not send {message.msg_type} message because connection '
                         'has been closed')
@@ -1435,9 +1439,11 @@ class GUIWebsocketClient(MessageBusClient):
 
         try:
             if hasattr(message, 'serialize'):
-                self.client.send(_maybe_encrypt(message.serialize()))
+                msg = _maybe_encrypt(message.serialize())
             else:
-                self.client.send(_maybe_encrypt(json_dumps(message.__dict__)))
+                msg = _maybe_encrypt(json_dumps(message.__dict__))
+            with self._send_lock:
+                self.client.send(msg)
         except WebSocketConnectionClosedException:
             LOG.warning('Could not send %s message because connection '
                         'has been closed', message.msg_type)
