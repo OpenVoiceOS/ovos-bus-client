@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.30a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.30a2) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.30a1...2.11.30a2)
+
+**Merged pull requests:**
+
+- refactor: shorter docstrings and simpler code [\#401](https://github.com/OpenVoiceOS/ovos-bus-client/pull/401) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.30a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.30a1) (2026-12-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.29a1...2.11.30a1)
@@ -366,10 +374,6 @@
 ## [2.8.5a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.5a1) (2026-08-31)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.4a2...2.8.5a1)
-
-**Merged pull requests:**
-
-- fix: avoid calling deprecated get\_default\_lang\(\) at session import time [\#293](https://github.com/OpenVoiceOS/ovos-bus-client/pull/293) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.8.4a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.4a2) (2026-08-14)
 
