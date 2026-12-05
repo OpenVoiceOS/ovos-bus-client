@@ -216,13 +216,10 @@ def _maybe_encrypt(serialized: str) -> str:
 
 
 def _as_text(raw):
-    """The frame as ``str``, which is what every 'message' listener and
-    :meth:`Message.deserialize` expect.
+    """The frame as ``str``, or None when it is not valid UTF-8.
 
     ``run_forever(skip_utf8_validation=True)`` makes websocket-client hand
-    text frames over undecoded, as ``bytes``. Decoding here is done in C and
-    still rejects malformed UTF-8 -- what the skipped check was for, without
-    its pure-Python byte loop. Returns None for a frame that is not UTF-8.
+    text frames over as ``bytes``.
     """
     if isinstance(raw, (bytes, bytearray)):
         try:
@@ -293,18 +290,12 @@ TWIN_WITNESS_WINDOW_S = 5.0
 #: Topic lookup for the witness book, with BOTH migration directions on.
 #:
 #: The witness asks what twin a PEER would have put on the wire beside the
-#: frame just received. That is a property of the migration map, not of this
-#: process: ``emit_legacy`` and ``modernize`` say what THIS client emits and
-#: translates, and a receiver that emits nothing legacy still has to recognise
-#: the legacy twin an older peer sends. Reading the local flags here made the
-#: book empty on such a receiver, so no marker was ever proven and every real
-#: twin was delivered again.
+#: frame just received. That is a property of the migration map, not of the
+#: local ``emit_legacy`` / ``modernize`` flags: a receiver that emits nothing
+#: legacy still has to recognise the legacy twin an older peer sends.
 #:
-#: Both directions are on because either endpoint can be the twinning one: a
-#: modern emitter marks the legacy spelling, an old emitter's frame is
-#: modernized into the spec spelling, and the pairing is the same either way.
 #: It is used for the topic ONLY. The payload is reshaped by the receiver's
-#: own translator, which is the receiver's own reading of the frame.
+#: own translator.
 _WITNESS_TOPICS = NamespaceTranslator(modernize=True, emit_legacy=True)
 
 
@@ -351,14 +342,8 @@ class TwinWitnessBook:
     def witness(self, translator, message) -> None:
         """Record the twin THIS frame would be twinned into, if any.
 
-        The topic lookup goes through :data:`_WITNESS_TOPICS`, NOT through the
-        caller's own translator. ``counterpart_topics`` is the SEND side of
-        the dual-emit and returns nothing when the LOCAL ``emit_legacy`` is
-        off, but the question here is what a PEER put on the wire. A receiver
-        with ``emit_legacy=False`` asked its own translator and got ``[]``, so
-        its book stayed empty, no marker was ever proven, and every real twin
-        was delivered as a duplicate. The payload is still reshaped by the
-        caller's translator: that is the receiver's own reading of the frame.
+        The topic comes from :data:`_WITNESS_TOPICS`, the payload from the
+        caller's ``translator``.
         """
         counterparts = _WITNESS_TOPICS.counterpart_topics(message.msg_type)
         if not counterparts:
@@ -392,11 +377,8 @@ class TwinWitnessBook:
             ts = self._seen.get(fingerprint)
             if ts is None:
                 return False
-            # Consumed on the hit: one canonical frame proves ONE twin. Left
-            # in place, a single canonical frame proved every marked frame
-            # with the same fingerprint inside the window, so a peer that
-            # re-emits a received frame verbatim had its second copy -- a
-            # genuine new event -- dropped.
+            # Consumed on the hit: one canonical frame proves ONE twin. A
+            # peer that re-emits a received frame verbatim sends a new event.
             self._seen.pop(fingerprint, None)
             if now - ts >= self.window:
                 return False
@@ -536,16 +518,10 @@ class MessageBusClient:
         self.connected_event = Event()
         self.started_running = False
         # Optional single-writer outbound queue (``websocket.async_sender``).
-        # Every emitter thread otherwise serializes on the websocket's send
-        # lock: in a process with many worker threads (ovos-core runs ~20)
-        # each emit costs GIL churn plus lock wait -- measured ~23ms per emit
-        # under a 400-client load vs ~1ms idle. With the async sender, emit()
-        # enqueues the serialized frame (microseconds) and one daemon thread
-        # owns the socket; ordering is preserved (writes were serialized
-        # anyway) and total throughput is unchanged. Trade-off: send errors
-        # surface in the sender thread's log instead of the caller -- which
-        # matches the real delivery contract (a successful socket write never
-        # guaranteed processing).
+        # Without it every emitter thread waits on the websocket's send lock.
+        # With it emit() enqueues the serialized frame and one daemon thread
+        # owns the socket: order is kept, and send errors are logged by the
+        # sender thread instead of raised in the caller.
         self._sender_queue = None
         self._sender_thread = None
         self._sender_closing = False
@@ -556,16 +532,11 @@ class MessageBusClient:
             self._sender_thread = Thread(target=self._drain_sender,
                                          name="bus-sender", daemon=True)
             self._sender_thread.start()
-        # Set by close() to stop run_forever()'s reconnect loop: closing only
-        # the currently-active websocket object does not stop a client that
-        # is mid-backoff -- it would just reconnect again after close() has
-        # already returned control to the caller.
+        # Set by close() to stop run_forever()'s reconnect loop: closing the
+        # active websocket does not stop a client that is mid-backoff.
         self._closing = False
-        # Serialises close() against run_forever()'s client replacement.
-        # Without it close() can land while create_client() is still
-        # building the next websocket: it closes the one the loop is
-        # holding, the loop then installs the new one and starts it, and
-        # a client that was told to close is left running.
+        # Serialises close() against run_forever()'s client replacement, so
+        # close() cannot land between create_client() and the assignment.
         self._client_lock = Lock()
         self._run_thread = None
         self.wrapped_funcs = {}
@@ -602,15 +573,9 @@ class MessageBusClient:
 
     @staticmethod
     def build_url(host: str, port: int, route: str, ssl: bool) -> str:
-        """
-        Build a websocket url.
-        """
         return f"{'wss' if ssl else 'ws'}://{host}:{port}{route}"
 
     def create_client(self) -> WebSocketApp:
-        """
-        Setup websocket client.
-        """
         url = self.build_url(ssl=self.config.ssl,
                              host=self.config.host,
                              port=self.config.port,
@@ -619,10 +584,7 @@ class MessageBusClient:
                             on_error=self.on_error, on_message=self.on_message)
 
     def on_open(self, *args):
-        """
-        Handle the "open" event from the websocket.
-        A Basic message with the name "open" is forwarded to the emitter.
-        """
+        """Emit "open" on the emitter and reset the reconnect backoff."""
         LOG.debug("Connected")
         self.connected_event.set()
         try:
@@ -630,38 +592,15 @@ class MessageBusClient:
         except RuntimeError as e:
             LOG.debug(f'Emitter refused open event during shutdown: {e}')
             return
-        # a successful connect restores the initial reconnect wait
         self.retry = self.RECONNECT_INITIAL_S
-        # No connect-time ovos.session.sync request. OVOS-SESSION-2 §2.7:
-        # "This specification defines no topic on which any participant
-        # pushes a session at another", and "Each derives its initial view
-        # of that session from the deployment configuration ... no
-        # handshake, bootstrap request, or announcement is needed to make
-        # them agree." appendix/divergences.md §5.5 scopes the removal and
-        # names the bare-sync bootstrap on connect.
-        #
-        # It also could not be sent harmlessly. emit() stamps
-        # context["session"] with _own_session() on a message that carries
-        # none, so on a default-id client the request went out carrying THIS
-        # process's config-derived default session -- and an orchestrator
-        # folds a present field onto its store per §5.1. A process started
-        # without the user's mycroft.conf carries en-US, so its connect set
-        # the whole deployment's default lang to en-US, which core then
-        # broadcast to every process (T-6516, measured on a real bus: an
-        # nl-NL store went to en-US on one connect, with no utterance).
-        #
-        # What is given up is the pre-spec round trip: a core older than
-        # ovos-spec-tools answers ovos.session.update_default only when
-        # asked, so against such a core this client keeps its own
-        # config-derived default until the next broadcast. §2.7 is explicit
-        # that this is the correct initial view, and on a deployment whose
-        # processes read one config the two agree with no handshake.
+        # No ovos.session.sync request is sent on connect (OVOS-SESSION-2
+        # §2.7). emit() would stamp it with this process's config-derived
+        # default session, and the orchestrator would fold that onto its
+        # store (§5.1): one connect could change the deployment's default
+        # lang.
 
     def on_close(self, *args):
-        """
-        Handle the "close" event from the websocket.
-        A Basic message with the name "close" is forwarded to the emitter.
-        """
+        """Emit "close" on the emitter and schedule a reconnect."""
         self.connected_event.clear()
         try:
             self.emitter.emit("close")
@@ -672,19 +611,14 @@ class MessageBusClient:
         self._schedule_reconnect()
 
     def on_error(self, *args):
-        """
-        On error start trying to reconnect to the websocket.
-        """
+        """Log the error, close the websocket and schedule a reconnect."""
         if len(args) == 1:
             error = args[0]
         else:
             error = args[1]
         # websocket-client may invoke on_error with a non-exception object
-        # (e.g. a websocket._abnf.ABNF control frame) that is not a connection
-        # error. Wrapping it in a RuntimeError and re-emitting used to trigger a
-        # spurious close()+reconnect cycle that could stall an in-progress
-        # handshake. A non-exception callback is not a fatal error: log and
-        # return without tearing the connection down.
+        # (e.g. a websocket._abnf.ABNF control frame). That is not a
+        # connection error, so the connection is kept.
         if not isinstance(error, BaseException):
             LOG.debug("ignoring non-exception websocket error callback: %r",
                       error)
@@ -724,13 +658,9 @@ class MessageBusClient:
         LOG.warning("Message Bus Client "
                     "will reconnect in %.1f seconds.", delay)
         # The wait and the reconnect happen in run_forever()'s loop, after
-        # the websocket-client callback that invoked us has unwound.
-        # Reconnecting from inside this callback used to nest the new
-        # receive loop in the stack frame of the failed one: every failed
-        # attempt added another level, nothing ever unwound while the bus
-        # stayed up, each logged traceback carried every earlier failure, and
-        # once the recursion limit was reached the receive thread died and
-        # the client never reconnected again.
+        # the websocket-client callback that invoked us has unwound. A
+        # reconnect from inside this callback nests one receive loop per
+        # failed attempt, up to the recursion limit.
         self._reconnect_delay = delay
 
     def _next_reconnect_delay(self) -> float:
@@ -767,20 +697,16 @@ class MessageBusClient:
         try:
             parsed_message = Message.deserialize(_maybe_decrypt(message))
         except MalformedMessage as e:
-            # A malformed frame is a per-message fault, not a transport fault:
-            # discard it and keep the connection. Letting it propagate would
-            # reach on_error, which tears the socket down and reconnects — so a
-            # single bad message (e.g. a non-conformant server greeting) would
-            # otherwise trigger an endless reconnect loop.
+            # A malformed frame is a per-message fault: discard it and keep
+            # the connection. If it propagates, on_error reconnects, and one
+            # bad producer holds the client in a reconnect loop.
             LOG.warning("discarding malformed bus message: %s", e)
             return
         try:
             self._take_inbound_session(parsed_message)
         except MalformedSession as e:
-            # A non-object session carrier is a per-message producer fault, not a
-            # transport fault (SESSION-1 §2.5): drop this one message and keep the
-            # connection. Letting it propagate would reach on_error and reconnect,
-            # so a single bad producer could hold the client in a reconnect loop.
+            # A non-object session carrier is the same kind of fault
+            # (SESSION-1 §2.5): drop the message, keep the connection.
             LOG.warning("discarding bus message with malformed session: %s", e)
             return
         # RULE 2 dedup marker: read it, then POP it before any local dispatch.
@@ -797,17 +723,10 @@ class MessageBusClient:
         # The marker alone does not prove this frame is a twin. OVOS-MSG-1 §5.2
         # requires reply() to preserve "All other context keys", so a subscriber
         # too old to know the marker copies it from the frame it answers onto a
-        # brand new message. That reply is nobody's duplicate: no canonical frame
-        # carries it, and suppressing it loses the only copy there is. Measured
-        # on two vintages: a 7.0.6 / bus-client 1.5.0 fallback skill answers a
-        # canonical ovos.fallback.ping through the twin, and its
-        # ovos.skills.fallback.pong arrived marked and was dropped here, so the
-        # poll saw no answer at all.
-        #
-        # So the marker is now believed only when a canonical frame for this
-        # exact twin was actually seen. An unproven marker is ignored and the
-        # frame is delivered: the cost of that is a duplicate, the cost of the
-        # other way is silence.
+        # brand new message, which is nobody's duplicate. The marker is
+        # believed only when a canonical frame for this exact twin was seen.
+        # An unproven marker is ignored and the frame is delivered: the cost
+        # of that is a duplicate, the cost of the other way is silence.
         if is_namespace_twin and not twin_witness_book(self).is_real_twin(parsed_message):
             LOG.debug(
                 f"{parsed_message.msg_type} carries the namespace twin marker "
@@ -905,12 +824,9 @@ class MessageBusClient:
     def _own_session(self) -> Session:
         """The session this client stamps on a message that carries none.
 
-        The default session is the orchestrator's store, so it is read live and
-        a reset is picked up. A named session is client-owned (OVOS-SESSION-2
-        §2.5) and this client is the client that owns it (§6.4), so the object
-        it was constructed with is the authority -- no registry holds a named
-        session to look one up in, and fabricating an empty one from the id
-        alone would put a session on the wire the client never had.
+        The default session is read live from the store. A named session is
+        client-owned (OVOS-SESSION-2 §2.5, §6.4), so the object this client
+        was constructed with is the authority.
         """
         if self.session_id == DEFAULT_SESSION_ID:
             return SessionManager.get_default_session()
@@ -919,26 +835,10 @@ class MessageBusClient:
     def _take_inbound_session(self, message: Message):
         """Check an arriving message's session carrier. Nothing else.
 
-        This hook is a transport receive point, not a lifecycle boundary.
-        OVOS-SESSION-2 §2.6 allows a session mutation only in a transformer
-        hook, a ``Match.updated_session`` or a handler invocation, and §6.1
-        makes the bus stateless with respect to session: it MUST NOT
-        interpret, mutate, persist or special-case ``context.session``. So
-        the hook does not build a ``Session`` and does not touch the store.
-
-        The §5.1 arrival fold is orchestrator-intake-only (core#915), and a
-        named session is client-owned with nothing held for it (§2.2), so
-        there was never a store write to make here. Building a ``Session``
-        anyway did two things the clauses refuse: ``Session.from_message``
-        promoted ``context.lang`` into the carrier dict in place (a signal
-        write, SESSION-1 §3.2.7 and §4.1), and it read every carried field a
-        second time, so one wrong-typed field logged its §2 WARN two times
-        per message (once here, once in the handler's ``SessionManager.get``).
-        A handler reads the language by the §3.2.7 precedence instead.
-
-        What the hook still owes is SESSION-1 §2.5: a consumer that finds the
-        carrier malformed MUST drop the Message. ``session_carrier`` raises
-        on a non-object carrier, and ``on_message`` drops on that raise.
+        A transport receive point MUST NOT interpret or mutate
+        ``context.session`` (OVOS-SESSION-2 §2.6, §6.1), so this builds no
+        ``Session`` and does not touch the store. A malformed carrier MUST
+        make the consumer drop the Message (SESSION-1 §2.5).
 
         @raises MalformedSession: the message carries a non-object session
         """
@@ -947,21 +847,15 @@ class MessageBusClient:
     def on_default_session_update(self, message):
         new_session = message.data["session_data"]
         sess = Session.deserialize(new_session)
-        # the broadcast payload is default_session.serialize(), so it already
-        # carries session_id == "default"; the singleton store syncs
-        # default_session by id (no make_default rewrite needed).
+        # the payload carries session_id == "default", which is the key the
+        # store updates the default session by
         SessionManager.update(sess)
         LOG.debug("synced default_session")
 
     def emit(self, message: Message):
-        """
-        Send a message onto the message bus.
+        """Send a message on the websocket.
 
-        This will both send the message to the local process using the
-        event emitter and onto the Mycroft websocket for other processes.
-
-        Args:
-            message (Message): Message to send
+        A message with no ``session`` in its context gets this client's own.
         """
         if "session" not in message.context:
             message.context["session"] = self._own_session().serialize()
@@ -1024,19 +918,11 @@ class MessageBusClient:
     def _await_connection(self, message: Message) -> bool:
         """Wait a bounded time for the connection before sending.
 
-        ``False`` means the frame must be dropped. OVOS-MSG-1 puts delivery
-        guarantees and retry behaviour out of scope, so dropping is
-        spec-compatible; raising is not an option once the client has run,
-        since ``emit()`` has never raised on that path and skills call it
-        unguarded.
+        ``False`` means the frame must be dropped. Skills call ``emit()``
+        unguarded, so a client that has run never raises here.
 
-        The closing flag is polled rather than waited on, and it is polled
-        for the whole wait rather than only the second half. ``close()``
-        clears ``connected_event``, and a thread already parked in
-        ``wait()`` is not woken by ``clear()``; signalling it with
-        ``set()`` instead would wake it as if the connection were back,
-        and it would go on to write to a socket and a queue that
-        ``close()`` is tearing down underneath it.
+        The closing flag is polled: ``close()`` clears ``connected_event``,
+        and ``clear()`` does not wake a thread parked in ``wait()``.
         """
         deadline = time.monotonic() + self.CONNECT_WAIT_S
         raised = False
@@ -1049,8 +935,8 @@ class MessageBusClient:
                 return True
             if time.monotonic() >= deadline:
                 if not raised:
-                    # the pre-existing contract: a client that never ran is
-                    # a programming error, not a dead connection
+                    # a client that never ran is a programming error, not a
+                    # dead connection
                     if not self.started_running:
                         raise ValueError('You must execute run_forever() '
                                          'before emitting messages')
@@ -1081,10 +967,8 @@ class MessageBusClient:
                 LOG.warning(f"bus client is closing; dropping {message.msg_type}")
                 return
             try:
-                # bounded and non-blocking: a stuck socket must apply
-                # backpressure by DROPPING, not by parking the caller --
-                # emit() has to return in microseconds regardless of queue
-                # state, that is the whole point of the async sender.
+                # non-blocking: a stuck socket drops frames, it never parks
+                # the caller
                 queue.put_nowait((msg, message.msg_type))
             except _queue.Full:
                 self._sender_dropped += 1
@@ -1108,12 +992,10 @@ class MessageBusClient:
     def _drain_sender(self):
         """Single-writer loop for the optional async sender.
 
-        Mirrors the synchronous error handling: connection loss and send
-        failures are logged per frame and never kill the thread. Holds a
-        LOCAL reference to the queue so a concurrent close() clearing the
-        attribute can never crash the loop mid-drain, and acknowledges each
-        frame via task_done() only after the socket write completed or
-        failed -- which is what flush() waits on.
+        Send failures are logged per frame and never kill the thread. The
+        queue is held in a local, because close() clears the attribute.
+        task_done() is called after the socket write, which is what flush()
+        waits on.
         """
         q = self._sender_queue
         while True:
@@ -1137,11 +1019,8 @@ class MessageBusClient:
     def flush(self, timeout: float = 5.0) -> bool:
         """Block until queued outbound frames completed their socket write.
 
-        Waits on the queue's unfinished-task count (acknowledged by the
-        sender AFTER ``client.send()`` returns or fails), not on queue
-        emptiness -- a dequeued frame may still be inside the socket write.
-        Returns True if everything was acknowledged within ``timeout``.
-        No-op (True) for the default synchronous sender.
+        Returns True when every frame was written (or failed) within
+        ``timeout``, and at once for the default synchronous sender.
         """
         q = self._sender_queue
         if q is None:
@@ -1161,48 +1040,28 @@ class MessageBusClient:
                           direct_return_func: Callable[[Message], Any] =
                           lambda msg: False) -> List[Message]:
         """
-        Collect responses from multiple handlers.
-
-        This sets up a collect-call (pun intended) expecting multiple handlers
-        to respond.
-
-        Args:
-            message (Message): message to send
-            min_timeout (int/float): Minimum time to wait for a response
-            max_timeout (int/float): Maximum allowed time to wait for an answer
-            direct_return_func (callable): Optional function for allowing an
-                early return (not all registered handlers need to respond)
-
-            Returns:
-                (list) collected response messages.
+        Send ``message`` and return the responses of every handler registered
+        with :meth:`on_collect`. See :class:`MessageCollector` for the
+        timeouts and ``direct_return_func``.
         """
-        collector = MessageCollector(self, message,
-                                     min_timeout, max_timeout,
-                                     direct_return_func)
-        return collector.collect()
+        return MessageCollector(self, message, min_timeout, max_timeout,
+                                direct_return_func).collect()
 
     def on_collect(self, event_name: str,
                    func: Callable[[CollectionMessage], Any],
                    timeout: Union[int, float] = 2):
         """
-        Create a handler for a collect_responses call.
+        Register a handler for a collect_responses call.
 
-        This immeditely responds with an ack to register the handler with
-        the caller, promising to return a response.
-
-        The handler function then needs to send a response.
-
-        Args:
-            event_name (str): Message type to listen for.
-            func (callable): function / method do be called for processing the
-                             message.
-            timeout (int/float): optional timeout of the handler
+        Each request is acknowledged at once with a ``.handling`` message that
+        promises a response within ``timeout`` seconds. ``func`` gets a
+        :class:`CollectionMessage` and must emit its ``success()`` or
+        ``failure()``.
         """
 
         def wrapper(msg):
             collect_id = msg.context['__collect_id__']
             handler_id = str(uuid4())
-            # Immediately respond that something is working on the issue
             acknowledge = msg.reply(msg.msg_type + '.handling',
                                     data={'query': collect_id,
                                           'handler': handler_id,
@@ -1215,17 +1074,7 @@ class MessageBusClient:
 
     def wait_for_message(self, message_type: str,
                          timeout: Union[int, float] = 3.0) -> Optional[Message]:
-        """
-        Wait for a message of a specific type.
-
-        Arguments:
-            message_type (str): the message type of the expected message
-            timeout: seconds to wait before timeout, defaults to 3
-
-        Returns:
-            The received message or None if the response timed out
-        """
-
+        """Return the next ``message_type`` message, or None after ``timeout`` seconds."""
         return MessageWaiter(self, message_type).wait(timeout)
 
     def wait_for_response(self, message: Message,
@@ -1233,16 +1082,11 @@ class MessageBusClient:
                           timeout: Union[float, int] = 3.0) -> \
             Optional[Message]:
         """
-        Send a message and wait for a response.
+        Send a message and return its response, or None after ``timeout``
+        seconds.
 
-        Arguments:
-            message (Message): message to send
-            reply_type (str | List[str]): the message type(s) of the expected reply.
-                              Defaults to "<message.msg_type>.response".
-            timeout: seconds to wait before timeout, defaults to 3
-
-        Returns:
-            The received message or None if the response timed out
+        ``reply_type`` is the message type, or list of types, to wait for.
+        The default is "<message.msg_type>.response".
         """
         message_type = None
         if isinstance(reply_type, list):
@@ -1251,16 +1095,12 @@ class MessageBusClient:
             message_type = [reply_type]
         elif reply_type is None:
             message_type = [message.msg_type + '.response']
-        waiter = MessageWaiter(self, message_type)  # Setup response handler
-        # Send message and wait for its response
+        waiter = MessageWaiter(self, message_type)
         self.emit(message)
         if self._sender_queue is not None:
-            # With the async sender, emit() only enqueues -- the response
-            # window opened above would otherwise spend the caller's whole
-            # timeout budget waiting on the QUEUE, and report "no answer"
-            # for a request that never reached the socket. Bound the wait on
-            # the write itself against the same timeout the caller gave the
-            # response.
+            # With the async sender emit() only enqueues, so wait for the
+            # socket write first: a request still in the queue is not a
+            # request with no answer.
             if not self.flush(timeout):
                 LOG.warning(f"{message.msg_type} was still queued for the "
                             f"outbound sender after {timeout}s; the peer "
@@ -1268,12 +1108,7 @@ class MessageBusClient:
         return waiter.wait(timeout)
 
     def on(self, event_name: str, func: Callable[[Message], Any]):
-        """Register callback with event emitter.
-
-        Args:
-            event_name (str): message type to map to the callback
-            func (callable): callback function
-        """
+        """Call ``func`` with every ``event_name`` message."""
         # Topics that participate in the namespace migration are wrapped with the
         # shared mirror-guard so a handler subscribed to BOTH the legacy and the
         # ovos.* topic runs once (the migration window's mirror is dropped).
@@ -1364,12 +1199,7 @@ class MessageBusClient:
         return None
 
     def once(self, event_name: str, func: Callable[[Message], Any]):
-        """Register callback with event emitter for a single call.
-
-        Args:
-            event_name (str): message type to map to the callback
-            func (callable): callback function
-        """
+        """Call ``func`` with the next ``event_name`` message only."""
         # Route once() through the same guard-selection as on() (see
         # _mirror_guard_for): a handler that hears both spellings of a
         # mirrored dispatch via once() must still fire exactly once, not
@@ -1423,12 +1253,7 @@ class MessageBusClient:
         self._release_intent_pair_guard(event_name)
 
     def remove(self, event_name: str, func: Callable[[Message], Any]):
-        """Remove registered event.
-
-        Args:
-            event_name (str): message type to map to the callback
-            func (callable): callback function
-        """
+        """Remove a callback registered with on(), once() or on_collect()."""
         # on_collect() registers a collector wrapper (tracked in wrapped_funcs);
         # resolve it so a migrated on_collect() subscription is also torn down at
         # the dedup layer (whose registration is keyed by the collector wrapper,
@@ -1485,12 +1310,6 @@ class MessageBusClient:
                 LOG.debug("Not able to find '%s'", event_name)
 
     def remove_all_listeners(self, event_name: str):
-        """
-        Remove all listeners connected to event_name.
-
-        Arguments:
-            event_name: event from which to remove listeners
-        """
         if event_name is None:
             raise ValueError
         self.emitter.remove_all_listeners(event_name)
@@ -1502,25 +1321,16 @@ class MessageBusClient:
         """
         Run the websocket receive loop until close() is called.
 
-        Every disconnect on_error() reports is answered here, on this same
-        thread and at this same stack depth, after the failed websocket's
-        run_forever() has returned: wait out the backoff, emit
-        ``reconnecting``, and start a fresh websocket. Nothing recurses.
+        After each disconnect this loop waits out the backoff, emits
+        ``reconnecting`` and starts a fresh websocket, on this same thread.
         """
         self.started_running = True
         while True:
             self._reconnect_delay = None
-            # websocket-client validates every incoming text frame as UTF-8,
-            # and without the optional wsaccel extension it does so with a
-            # byte-at-a-time state machine in pure Python. The bus relays
-            # every registration a skill makes back to every client, so on a
-            # multilingual runtime that check alone took most of the receive
-            # thread's time at boot - holding the GIL the skill loader needs.
-            # The payload is decoded and parsed as JSON right after, which
-            # rejects malformed text anyway, and the messagebus has already
-            # validated the frame it relays. Text frames then arrive as bytes;
-            # on_message decodes them (in C, still rejecting bad UTF-8) so
-            # every listener keeps getting str.
+            # Without the wsaccel extension, websocket-client validates UTF-8
+            # one byte at a time in pure Python, which holds the GIL for most
+            # of the receive thread's time. Frames arrive as bytes instead,
+            # and on_message decodes them in C.
             self.client.run_forever(skip_utf8_validation=True)
             delay = self._reconnect_delay
             if self._closing or delay is None:
@@ -1550,14 +1360,7 @@ class MessageBusClient:
                 return
 
     def close(self):
-        """
-        Close the websocket connection.
-
-        Also stops a client that is currently waiting out a reconnect
-        backoff in run_forever()'s loop: without this flag that loop is
-        unaffected by closing the momentarily-active websocket object, and
-        the receiver thread survives close() indefinitely.
-        """
+        """Close the websocket connection and stop the reconnect loop."""
         with self._client_lock:
             self._closing = True
             client = self.client
@@ -1568,10 +1371,8 @@ class MessageBusClient:
             # sentinel while we are draining.
             self._sender_closing = True
             try:
-                # The sentinel goes to the BACK of the queue, so the sender
-                # reaching it means it already wrote every frame ahead of it.
-                # Joining on the sender is therefore the drain: a separate
-                # emptiness check would not prove the last write completed.
+                # The sentinel goes to the BACK of the queue, so joining the
+                # sender is the drain.
                 queue.put_nowait(self._SENDER_STOP)
             except _queue.Full:
                 LOG.warning("outbound bus queue still full at close(); "
@@ -1596,31 +1397,20 @@ class MessageBusClient:
         if self._run_thread is not None:
             self._run_thread.join(timeout=2)
             self._run_thread = None
-        # Shut the emitter down LAST, after client.close() has had its join
-        # window to let the real on_close/on_error callbacks fire while the
-        # emitter is still alive -- otherwise a normal, synchronous close()
-        # would silently drop the 'close'/'error' event a live disconnect
-        # legitimately delivers. This still guarantees the emitter is torn
-        # down before close() returns for the embedder-forgets-to-wait case
-        # that motivated this fix: ExecutorEventEmitter's
-        # ThreadPoolExecutor.submit() otherwise survives until interpreter
-        # shutdown, where it raises "cannot schedule new futures after
-        # interpreter shutdown".
+        # Shut the emitter down LAST, so the 'close'/'error' events of this
+        # disconnect are still delivered. Left running, ExecutorEventEmitter
+        # raises "cannot schedule new futures after interpreter shutdown".
         if hasattr(self.emitter, "shutdown"):
             self.emitter.shutdown(wait=False)
 
     def run_in_thread(self):
         """Launches the run_forever in a separate daemon thread."""
-        # Reset BEFORE the thread starts, not inside run_forever(): if the
-        # reset happened in run_forever() a close() landing between the
-        # thread's creation and it actually reaching run_forever() would be
-        # undone the instant the thread got there, and the client would
-        # reconnect right after being told to close.
+        # Reset BEFORE the thread starts: a reset inside run_forever() would
+        # undo a close() that lands before the thread gets there.
         self._closing = False
         t = Thread(target=self.run_forever)
-        # daemon=True so an embedder that forgets to close() is never blocked
-        # at interpreter exit; close() still joins it with a timeout when the
-        # caller does the right thing.
+        # daemon, so an embedder that forgets to close() is not blocked at
+        # interpreter exit
         t.daemon = True
         t.start()
         self._run_thread = t
@@ -1638,16 +1428,7 @@ class GUIWebsocketClient(MessageBusClient):
                          ssl=config.ssl, emitter=emitter, cache=cache)
 
     def emit(self, message: GUIMessage):
-        """
-        Send a message onto the message bus.
-
-        This will both send the message to the local process using the
-        event emitter and onto the Mycroft websocket for other processes.
-
-        Args:
-            message (GUIMessage): Message to send
-        """
-
+        """Send a message on the GUI websocket."""
         if not self.connected_event.wait(10):
             if not self.started_running:
                 raise ValueError('You must execute run_forever() '
@@ -1687,8 +1468,6 @@ class GUIWebsocketClient(MessageBusClient):
         try:
             parsed_message = GUIMessage.deserialize(_maybe_decrypt(message))
         except MalformedMessage as e:
-            # Discard a malformed frame instead of letting it tear down the
-            # GUI websocket via on_error (see the core on_message handler).
             LOG.warning("discarding malformed GUI message: %s", e)
             return
         self.emitter.emit(parsed_message.msg_type, parsed_message)
