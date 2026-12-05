@@ -33,9 +33,8 @@ def load_message_bus_config(**overrides) -> MessageBusConfig:
         host=overrides.get('host') or config.get('host') or "127.0.0.1",
         port=overrides.get('port') or config.get('port') or 8181,
         route=overrides.get('route') or config.get('route') or "/core",
-        ssl=overrides.get('ssl') if 'ssl' in overrides else
-        config.get('ssl') if 'ssl' in config else
-        False
+        ssl=config.get('ssl', False) if overrides.get('ssl') is None
+        else overrides['ssl']
     )
 
     return mb_config
@@ -59,9 +58,8 @@ def load_gui_message_bus_config(**overrides):
         host=overrides.get('host') or config.get('host') or "127.0.0.1",
         port=overrides.get('port') or config.get('port') or 18181,
         route=overrides.get('route') or config.get('route') or "/",
-        ssl=overrides.get('ssl') if 'ssl' in overrides else
-        config.get('ssl') if 'ssl' in config else
-        False
+        ssl=config.get('ssl', False) if overrides.get('ssl') is None
+        else overrides['ssl']
     )
 
     return mb_config
