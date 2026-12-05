@@ -1429,11 +1429,9 @@ class GUIWebsocketClient(MessageBusClient):
 
     def emit(self, message: GUIMessage):
         """Send a message on the GUI websocket."""
-        if not self.connected_event.wait(10):
-            if not self.started_running:
-                raise ValueError('You must execute run_forever() '
-                                 'before emitting messages')
-            self.connected_event.wait()
+        if not self.connected_event.is_set():
+            if not self._await_connection(message):
+                return
 
         try:
             if hasattr(message, 'serialize'):
