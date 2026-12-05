@@ -125,31 +125,11 @@ class GUIInterface:
         os.makedirs(GUI_CACHE_PATH, exist_ok=True)
         staging = tempfile.mkdtemp(dir=GUI_CACHE_PATH,
                                    prefix=f".{self.skill_id}.staging.")
-        # tempfile.mkdtemp creates its directory 0700 by design, and os.rename
-        # carries the mode with the inode, so the tree published below would be
-        # 0700 where a directory made by copytree/makedirs is 0755: the GUI
-        # service could not traverse into it, whatever the modes below. Publish
-        # with the mode of the directory that CONTAINS it, which is what
-        # makedirs gave the cache root under this process's umask. This
-        # reproduces what the tree before this change served, without reading
-        # the umask, which cannot be read without briefly setting it.
-        #
-        # What that tree served has two cases, and the chmod only decides the
-        # first. Where the skill ships no `all` directory, or ships one whose
-        # mode matches the umask, the served directory's mode equalled the
-        # cache root's (022 -> 0755, 077 -> 0700, 002 -> 0775). Where an `all`
-        # source's mode differs, copytree below copystats that source's mode
-        # onto this directory and the served mode is the SOURCE's, not the
-        # cache root's: measured on that tree, umask 077 with an `all` source
-        # at 0755 served 0755 from a 0700 cache root, and umask 022 with an
-        # `all` source at 0700 served 0700 from a 0755 cache root. A packaged
-        # skill is the second case, because resources installed by pip carry
-        # 0755 whatever the running umask is.
-        #
-        # This head reproduces both cases: the same copystat overwrites this
-        # chmod exactly as it overwrote mkdtemp's 0700. So the chmod is what
-        # keeps the first case right, and nothing here overrides an `all`
-        # source's mode in the second.
+        # tempfile.mkdtemp creates its directory 0700, and os.rename keeps the
+        # mode, so the GUI service could not traverse the published tree.
+        # Publish with the mode of the cache root, which makedirs made under
+        # the umask of this process. When the skill ships an `all` directory,
+        # copytree below copies the mode of that source over this one.
         try:
             os.chmod(staging, stat.S_IMODE(os.stat(GUI_CACHE_PATH).st_mode))
         except OSError as e:

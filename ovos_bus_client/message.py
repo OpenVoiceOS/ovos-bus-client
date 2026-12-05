@@ -172,32 +172,18 @@ def decrypt_from_dict(key: str, data: dict) -> str:
 
 
 def dig_for_message(max_records: int = 10) -> Optional[Message]:
+    """Return the first Message found among the arguments of the calling frames.
+
+    Looks at the nearest ``max_records`` frames, most recent first.
     """
-    Search the call stack for the first Message instance passed as a positional argument.
-    
-    Useful for handlers that do not receive the triggering Message directly but need to access its context (for example, to propagate session or language).
-    
-    Parameters:
-        max_records (int): Maximum number of stack frames to inspect (most-recent first).
-    
-    Returns:
-        Message | None: The first Message found among positional arguments in inspected frames, or `None` if none is found.
-    """
-    # Walk the frames directly rather than calling inspect.stack(): that
-    # builds a FrameInfo for EVERY frame up to the thread's root, and each
-    # one reads its source file through linecache (findsource + a stat per
-    # file) to fill in the context line - none of which is used here, and
-    # all of it paid even though only the nearest `max_records` frames are
-    # inspected. A skill registering vocabulary calls this once per keyword,
-    # so on a multilingual runtime the source lookups dominated skill
-    # loading (tens of seconds of CPU per boot).
+    # inspect.stack() reads the source file of every frame up to the thread
+    # root; walking f_back reads none.
     frame = inspect.currentframe()
     try:
         frame = frame.f_back if frame is not None else None  # skip this call
         depth = 0
         while frame is not None and depth < max_records:
             code = frame.f_code
-            # the same names inspect.getargvalues() reports as `args`:
             # positional parameters followed by keyword-only ones
             n_args = code.co_argcount + code.co_kwonlyargcount
             if n_args:
@@ -215,25 +201,13 @@ def dig_for_message(max_records: int = 10) -> Optional[Message]:
 
 
 class CollectionMessage(Message):
-    """Extension of :class:`Message` for use with collect handlers.
+    """A :class:`Message` handed to a collect handler.
 
-    Adds :meth:`success`, :meth:`failure`, and :meth:`extend` convenience
-    methods that emit the right ``.response`` / ``.handling`` topics
-    with the collect-protocol payload (``query``, ``handler``,
-    ``succeeded``, ``timeout``).
+    :meth:`success`, :meth:`failure` and :meth:`extend` build the
+    ``.response`` / ``.handling`` replies of the collect protocol.
     """
 
     def __init__(self, msg_type, handler_id, query_id, data=None, context=None):
-        """
-        Initialize a CollectionMessage carrying collect-handler identifiers and the standard message payload.
-        
-        Parameters:
-            msg_type (str): Message type/topic.
-            handler_id (str): Identifier of the collect handler servicing this query.
-            query_id (str): Identifier of the query being collected.
-            data (dict, optional): Message payload data. Defaults to None.
-            context (dict, optional): Message routing/context metadata. Defaults to None.
-        """
         super().__init__(msg_type, data, context)
         self.handler_id = handler_id
         self.query_id = query_id
@@ -241,35 +215,15 @@ class CollectionMessage(Message):
     @classmethod
     def from_message(cls, message: Message, handler_id: str,
                      query_id: str) -> "CollectionMessage":
-        """
-        Create a CollectionMessage from an existing Message, preserving its type, data, and context while attaching collect-protocol identifiers.
-        
-        Parameters:
-            message (Message): Source message whose msg_type, data, and context will be copied.
-            handler_id (str): Identifier of the collect handler to attach.
-            query_id (str): Identifier of the collect query to attach.
-         
-        Returns:
-            CollectionMessage: A new CollectionMessage with the same msg_type, data, and context as `message` and the provided `handler_id` and `query_id`.
-        """
+        """Wrap ``message``; its data and context are shared, not copied."""
         return cls(message.msg_type, handler_id, query_id,
                    message.data, message.context)
 
     def success(self, data=None, context=None) -> Message:
-        """
-        Create a response message for the collect query indicating success.
-        
-        The returned message has type "<original msg_type>.response" and includes the provided data merged with the keys:
-        - "query": the originating query id,
-        - "handler": the handler id,
-        - "succeeded": True.
-        
-        Parameters:
-            data (dict, optional): Additional payload to include in the response; merged into the message data.
-            context (dict, optional): Context to use for the response; if omitted, the message's own context is used.
-        
-        Returns:
-            Message: A message whose data contains the merged payload and the success metadata described above.
+        """Build the ``.response`` reply that reports success.
+
+        ``data`` is mutated: ``query``, ``handler`` and ``succeeded`` are
+        added to it.
         """
         data = data or {}
         data['query'] = self.query_id
@@ -279,14 +233,7 @@ class CollectionMessage(Message):
                           data, context or self.context)
 
     def failure(self) -> Message:
-        """
-        Create a response Message indicating the query handling failed.
-        
-        Returns:
-            Message: A response Message with msg_type "<original>.response", data containing
-            `query` (this message's query_id), `handler` (this message's handler_id), and
-            `succeeded` set to `False`; the response uses this message's context.
-        """
+        """Build the ``.response`` reply that reports failure."""
         data = {
             'query': self.query_id,
             'handler': self.handler_id,
@@ -295,15 +242,7 @@ class CollectionMessage(Message):
         return self.reply(self.msg_type + '.response', data, self.context)
 
     def extend(self, timeout) -> Message:
-        """
-        Send a handling-extension message for this collection query.
-        
-        Parameters:
-            timeout (int|float): The requested additional handling time (units as used by the protocol).
-        
-        Returns:
-            Message: A reply Message with type "<msg_type>.handling" whose data contains the keys `query`, `handler`, and `timeout`.
-        """
+        """Build the ``.handling`` reply that asks for ``timeout`` more seconds."""
         data = {
             'query': self.query_id,
             'handler': self.handler_id,
@@ -311,42 +250,14 @@ class CollectionMessage(Message):
         }
         return self.reply(self.msg_type + '.handling', data, self.context)
 
-    # Spec-tools Message.{forward,reply,response} call self.__class__(...)
-    # to preserve subclass identity through derivation chains, but
-    # CollectionMessage's __init__ takes extra positional args
-    # (handler_id, query_id) that the derivations don't know about.
-    # Override the three to drop back to a plain Message — matching the
-    # legacy behaviour where reply() returned a Message, not a
-    # CollectionMessage.
+    # The inherited derivations call self.__class__(msg_type, data, context),
+    # which does not fit this constructor, so these return a plain Message.
     def forward(self, msg_type, data=None):  # type: ignore[override]
-        """
-        Create a new Message with the given type and payload using a deep copy of this message's context.
-        
-        Parameters:
-            msg_type (str): The routing/topic string for the new message.
-            data (dict, optional): Payload for the new message; defaults to an empty dict.
-        
-        Returns:
-            Message: A new Message constructed with `msg_type`, `data` (or `{}`), and a deep-copied context from this message.
-        """
         from copy import deepcopy
         return _stamp_live_session(
             Message(msg_type, data or {}, deepcopy(self.context)), self)
 
     def reply(self, msg_type, data=None, context=None):  # type: ignore[override]
-        """
-        Create a reply Message with the context merged and OVOS-MSG-1 routing fields swapped.
-        
-        Merges a deep copy of this message's context with the optional `context` overlay, then applies routing swap semantics: if `destination` exists, sets `source` to the first element of `destination` when it's a list (or to `destination` directly); if `source` exists, sets `destination` to `source`. Constructs and returns a plain `Message` with the provided `msg_type`, `data` (or an empty dict), and the modified context.
-        
-        Parameters:
-            msg_type (str): The message type/topic for the reply.
-            data (dict|None): Payload for the reply; an empty dict is used when omitted.
-            context (dict|None): Optional context entries to overlay onto a deep copy of this message's context.
-        
-        Returns:
-            Message: A new Message with `msg_type`, the supplied `data` (or `{}`), and the merged context where `source` and `destination` have been swapped for routing.
-        """
         from copy import deepcopy
         new_context = deepcopy(self.context)
         # an explicit session in the caller-supplied context is honoured (skip
@@ -365,38 +276,20 @@ class CollectionMessage(Message):
         return msg if explicit_session else _stamp_live_session(msg, self)
 
     def response(self, data=None, context=None):  # type: ignore[override]
-        """
-        Create a response Message whose message type is this message's type with ".response" appended.
-        
-        Parameters:
-        	data (dict, optional): Payload to include in the response. If omitted, an empty dict is used.
-        	context (dict, optional): Context values to merge with this message's context; provided keys overlay the existing context.
-        
-        Returns:
-        	Message: A Message with msg_type equal to this message's msg_type + ".response" and a context derived from this message merged with `context` if provided.
-        """
         return self.reply(self.msg_type + ".response", data, context)
 
 
 class GUIMessage(Message):
-    """A :class:`Message` whose serialization flattens ``data`` keys
-    into the top-level JSON object instead of nesting them under
-    ``"data"``. Used by the OVOS GUI bus where the wire format predates
-    the standard ``type`` / ``data`` / ``context`` envelope and expects
-    its fields at the top level.
+    """A :class:`Message` for the GUI bus, whose wire format has the
+    ``data`` keys at the top level of the JSON object, beside ``type``.
 
-    Constructor takes keyword arguments which become the ``data`` dict:
+    The keyword arguments become the ``data`` dict:
 
     >>> GUIMessage("gui.show", page="main", url="...").data
     {'page': 'main', 'url': '...'}
     """
 
     def __init__(self, msg_type, **kwargs):
-        """
-        Create a GUIMessage with the provided message type and use keyword arguments as the message payload.
-        
-        The keyword arguments are stored as the message's data mapping (equivalent to passing a dict via the `data` parameter to the base Message).
-        """
         super().__init__(msg_type, data=kwargs)
 
     def serialize(self) -> str:
@@ -409,20 +302,10 @@ class GUIMessage(Message):
 
     @classmethod
     def deserialize(cls, value) -> "GUIMessage":
-        """
-        Deserialize a GUI wire-format message into a GUIMessage instance.
-        
-        Parameters:
-            value (bytes|bytearray|str|Mapping): Message payload in one of:
-                - bytes/bytearray: UTF-8 encoded JSON
-                - str: JSON text
-                - Mapping: a mapping-like object (will be converted to dict)
-        
-        Returns:
-            GUIMessage: a new instance created from the top-level `type` value and remaining fields.
-        
+        """Build a GUIMessage from JSON text, UTF-8 bytes or a mapping.
+
         Raises:
-            MalformedMessage: if the input does not contain a top-level `type` key.
+            MalformedMessage: the input has no top-level ``type`` key.
         """
         if isinstance(value, (bytes, bytearray)):
             value = value.decode("utf-8")
@@ -435,49 +318,16 @@ class GUIMessage(Message):
             raise MalformedMessage("GUIMessage requires a 'type' key (§2.1)")
         return cls(msg_type, **obj)
 
-    # GUIMessage.__init__ takes **kwargs, not the standard
-    # (msg_type, data, context) shape. Override the derivations so
-    # they drop back to plain Message rather than trying to construct
-    # a GUIMessage with positional args that won't fit.
+    # As for CollectionMessage: the constructor takes **kwargs, so the
+    # derivations return a plain Message.
     def forward(self, msg_type, data=None):  # type: ignore[override]
-        """
-        Create a new Message with the given type and payload using a deep copy of this message's context.
-        
-        Parameters:
-            msg_type (str): The routing/topic string for the new message.
-            data (dict, optional): Payload for the new message; defaults to an empty dict.
-        
-        Returns:
-            Message: A new Message constructed with `msg_type`, `data` (or `{}`), and a deep-copied context from this message.
-        """
         from copy import deepcopy
         return _stamp_live_session(
             Message(msg_type, data or {}, deepcopy(self.context)), self)
 
     def reply(self, msg_type, data=None, context=None):  # type: ignore[override]
-        """
-        Create a reply that applies the OVOS routing source/destination swap.
-        
-        Parameters:
-            msg_type (str): Topic/type for the reply message.
-            data (dict, optional): Payload for the reply; defaults to an empty dict when absent.
-            context (dict, optional): Context to overlay onto the message's context before replying.
-        
-        Returns:
-            Message: A plain Message whose routing has had source and destination swapped and whose context includes any provided overlays.
-        """
         return CollectionMessage.reply(  # reuse the swap logic
             self, msg_type, data, context)  # type: ignore[arg-type]
 
     def response(self, data=None, context=None):  # type: ignore[override]
-        """
-        Create a response Message whose message type is this message's type with ".response" appended.
-        
-        Parameters:
-        	data (dict, optional): Payload to include in the response. If omitted, an empty dict is used.
-        	context (dict, optional): Context values to merge with this message's context; provided keys overlay the existing context.
-        
-        Returns:
-        	Message: A Message with msg_type equal to this message's msg_type + ".response" and a context derived from this message merged with `context` if provided.
-        """
         return self.reply(self.msg_type + ".response", data, context)
