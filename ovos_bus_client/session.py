@@ -381,7 +381,8 @@ class IntentContextManager:
 
     def remove_context(self, context_id: str):
         self.frame_stack = [(f, t) for (f, t) in self.frame_stack
-                            if context_id in f.entities[0].get('data', [])]
+                            if context_id not in
+                            [value for value, _ in f.entities[0].get('data', [])]]
 
     def inject_context(self, entity: Dict, metadata: Dict = None):
         """Add ``entity`` to the top frame when its metadata matches, else to a new top frame."""
