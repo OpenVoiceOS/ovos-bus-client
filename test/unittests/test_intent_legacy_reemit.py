@@ -15,6 +15,7 @@ stateless rules:
 The marker is the deduplication, and these tests are its proof: a canonical
 frame plus its marked twin must fire the canonical handlers exactly once.
 """
+import threading
 import json
 import unittest
 from threading import Event
@@ -34,6 +35,7 @@ LEGACY = "skill-food.jarbas:food.order.intent"
 def _client(emit_legacy=True, modernize=True, wire_legacy_twins=True):
     """A client on a real synchronous emitter so dispatch is observable."""
     c = MessageBusClient.__new__(MessageBusClient)
+    c._send_lock = threading.Lock()
     c.emitter = EventEmitter()
     c.client = MagicMock()
     c._translator = NamespaceTranslator(modernize=modernize, emit_legacy=emit_legacy)
