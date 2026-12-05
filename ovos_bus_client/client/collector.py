@@ -49,7 +49,7 @@ class MessageCollector:
         return self
 
     def __next__(self):
-        msg = Queue.get()
+        msg = self.queue.get()
         if msg is not None:
             return msg
         else:
