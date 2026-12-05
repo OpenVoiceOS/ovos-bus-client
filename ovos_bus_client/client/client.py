@@ -476,6 +476,8 @@ class MessageBusClient:
     _sender_thread = None
     _sender_closing = False
     _sender_dropped = 0
+    # shared by such instances; __init__ makes a lock per instance
+    _send_lock = Lock()
     _sender_dropped_logged_at = 0.0
     #: how long close() lets the sender finish draining before the socket is
     #: closed underneath it
@@ -538,6 +540,9 @@ class MessageBusClient:
         # Serialises close() against run_forever()'s client replacement, so
         # close() cannot land between create_client() and the assignment.
         self._client_lock = Lock()
+        # websocket-client < 1.1 does not lock writes unless a ping interval
+        # is set; frames from concurrent emit() calls would interleave.
+        self._send_lock = Lock()
         self._run_thread = None
         self.wrapped_funcs = {}
         # namespace translation on emit (orthogonal, both ON by default during
@@ -980,7 +985,8 @@ class MessageBusClient:
                               f"dropped total)")
             return
         try:
-            self.client.send(msg)
+            with self._send_lock:
+                self.client.send(msg)
         except WebSocketConnectionClosedException:
             LOG.warning(f'Could not send {message.msg_type} message because connection '
                         'has been closed')
@@ -1429,17 +1435,17 @@ class GUIWebsocketClient(MessageBusClient):
 
     def emit(self, message: GUIMessage):
         """Send a message on the GUI websocket."""
-        if not self.connected_event.wait(10):
-            if not self.started_running:
-                raise ValueError('You must execute run_forever() '
-                                 'before emitting messages')
-            self.connected_event.wait()
+        if not self.connected_event.is_set():
+            if not self._await_connection(message):
+                return
 
         try:
             if hasattr(message, 'serialize'):
-                self.client.send(_maybe_encrypt(message.serialize()))
+                msg = _maybe_encrypt(message.serialize())
             else:
-                self.client.send(_maybe_encrypt(json_dumps(message.__dict__)))
+                msg = _maybe_encrypt(json_dumps(message.__dict__))
+            with self._send_lock:
+                self.client.send(msg)
         except WebSocketConnectionClosedException:
             LOG.warning('Could not send %s message because connection '
                         'has been closed', message.msg_type)

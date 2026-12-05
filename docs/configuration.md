@@ -80,6 +80,14 @@ The full URL is built by `MessageBusClient.build_url(host, port, route, ssl)`
 (`ovos_bus_client/client/client.py:67`) — call it directly if you need the
 URL string for logging or non-WebSocket tooling.
 
+## Response-mode time limit
+
+`skills.converse.response_timeout` is the number of seconds that the response
+window of a skill stays open. `Session.enable_response_mode()` sets the window
+to end this many seconds from now. After that time, the next utterance is
+matched normally. The default is `300`. The
+key is in the same `skills.converse` block as `timeout`.
+
 ## TLS / wss
 
 Set `"ssl": true` in `mycroft.conf` (or pass `ssl=True`). The underlying
@@ -121,8 +129,9 @@ for implementation details.
 ## `websocket.async_sender`: optional single-writer outbound queue
 
 By default every call to `emit()` serializes its message and writes it to the
-WebSocket on the calling thread, so writes from concurrent emitters serialize
-on the socket's own send lock. Setting `websocket.async_sender` (or the
+WebSocket on the calling thread. The client holds its own lock around each
+socket write, so frames from concurrent emitters never interleave, whatever
+the version of websocket-client. Setting `websocket.async_sender` (or the
 environment variable `OVOS_BUS_ASYNC_SENDER`) to a truthy value changes this:
 `emit()` serializes the message and hands it to a bounded queue, and a single
 daemon thread owns the socket and writes queued frames one at a time. Ordering
