@@ -1590,6 +1590,9 @@ class _BusSessionManagerMixin:
         sess = cls.session_cls(session_id=DEFAULT_SESSION_ID)
         cls.sessions[DEFAULT_SESSION_ID] = sess
         cls.default_session = sess
+        # the unknown keys belong to the session that is gone, as in spec-tools
+        with cls._lock:
+            cls._extras.clear()
         LOG.info("Default Session reset")
         cls.sync()
         return sess

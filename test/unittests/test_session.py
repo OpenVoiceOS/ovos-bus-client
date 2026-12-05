@@ -260,6 +260,18 @@ class TestSessionManager(unittest.TestCase):
         self.assertEqual(session, self.SessionManager.get_default_session())
         # TODO
 
+    def test_reset_default_session_drops_unknown_keys(self):
+        SM = self.SessionManager
+        SM.reset_default_session()
+        self.addCleanup(SM.reset_default_session)
+        from ovos_bus_client.message import Message
+        SM.fold_inbound(Message("m", context={
+            "session": {"session_id": "default", "vendor_key": 7}}))
+        self.assertEqual(SM._wire_dict(SM.get_default_session())["vendor_key"], 7)
+        SM.reset_default_session()
+        self.assertEqual(SM._extras, {})
+        self.assertNotIn("vendor_key", SM._wire_dict(SM.get_default_session()))
+
     def test_update_writes_the_default_store_in_place(self):
         from ovos_bus_client.session import Session
         stored = self.SessionManager.get_default_session()
