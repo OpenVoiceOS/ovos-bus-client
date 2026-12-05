@@ -16,7 +16,6 @@ already came" and suppressed it. The poll saw no answer at all.
 The old client cannot be fixed: it is shipped, and it has no reason to strip
 a key that is not its own. The receive rule is what has to change.
 """
-import threading
 import unittest
 from threading import Event
 from unittest.mock import MagicMock
@@ -36,7 +35,6 @@ CANONICAL_PONG = "ovos.fallback.pong"
 
 def _client():
     c = MessageBusClient.__new__(MessageBusClient)
-    c._send_lock = threading.Lock()
     c.emitter = EventEmitter()
     c.client = MagicMock()
     c._translator = NamespaceTranslator(modernize=True, emit_legacy=True)

@@ -7,7 +7,6 @@ So every migrated event travels on BOTH namespaces. A handler registered on the
 legacy AND the spec topic is deduped (the mirror copy is dropped) so it fires
 once — without suppressing two genuine same-topic events.
 """
-import threading
 import json
 import unittest
 from threading import Event
@@ -22,7 +21,6 @@ from ovos_spec_tools import NamespaceTranslator
 
 def _client(modernize=True, emit_legacy=True, emitter=None, wire_legacy_twins=True):
     c = MessageBusClient.__new__(MessageBusClient)
-    c._send_lock = threading.Lock()
     c.emitter = emitter if emitter is not None else MagicMock()
     c.client = MagicMock()
     c._translator = NamespaceTranslator(modernize=modernize, emit_legacy=emit_legacy)

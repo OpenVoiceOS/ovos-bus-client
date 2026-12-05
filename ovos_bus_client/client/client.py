@@ -476,6 +476,8 @@ class MessageBusClient:
     _sender_thread = None
     _sender_closing = False
     _sender_dropped = 0
+    # shared by such instances; __init__ makes a lock per instance
+    _send_lock = Lock()
     _sender_dropped_logged_at = 0.0
     #: how long close() lets the sender finish draining before the socket is
     #: closed underneath it

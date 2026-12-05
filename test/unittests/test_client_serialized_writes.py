@@ -55,14 +55,28 @@ class TestSerializedWrites(unittest.TestCase):
     def test_message_bus_client(self):
         bus = self._bus(MessageBusClient)
         _hammer(bus, lambda: Message("t.topic", {"n": 1}))
+        self.assertTrue(bus.flush())
         self.assertEqual(bus.client.max_inflight, 1)
         self.assertGreaterEqual(len(bus.client.frames), THREADS * PER_THREAD)
 
     def test_gui_client(self):
         bus = self._bus(GUIWebsocketClient)
         _hammer(bus, lambda: GUIMessage("gui.t", n=1))
+        self.assertTrue(bus.flush())
         self.assertEqual(bus.client.max_inflight, 1)
         self.assertEqual(len(bus.client.frames), THREADS * PER_THREAD)
+
+    def test_instance_built_without_init_can_write(self):
+        for cls, send, msg in (
+                (MessageBusClient, lambda b, m: b._send(m), Message("t.topic")),
+                (GUIWebsocketClient, lambda b, m: b.emit(m), GUIMessage("gui.t"))):
+            with self.subTest(cls=cls.__name__):
+                bus = cls.__new__(cls)
+                bus.client = _OverlapSocket()
+                bus.connected_event = threading.Event()
+                bus.connected_event.set()
+                send(bus, msg)
+                self.assertEqual(len(bus.client.frames), 1)
 
 
 if __name__ == "__main__":

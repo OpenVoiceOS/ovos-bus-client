@@ -10,7 +10,6 @@ frame equality (as parsed JSON, so key ordering doesn't matter) between the
 two clients' wire output for both an intent topic and a MIGRATION_MAP
 namespace topic.
 """
-import threading
 import asyncio
 import json
 import unittest
@@ -26,7 +25,6 @@ from ovos_bus_client.message import Message
 
 def _sync_client() -> MessageBusClient:
     c = MessageBusClient.__new__(MessageBusClient)
-    c._send_lock = threading.Lock()
     c.emitter = EventEmitter()
     c.client = MagicMock()
     from ovos_spec_tools import NamespaceTranslator

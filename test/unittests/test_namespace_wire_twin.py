@@ -24,7 +24,6 @@ namespace topic routinely has local listeners in a modern process too, and
 both spellings were already delivered locally when the canonical frame ahead
 of the twin was received.
 """
-import threading
 import json
 import unittest
 from threading import Event
@@ -44,7 +43,6 @@ CANONICAL = "ovos.utterance.speak"
 def _client(emit_legacy=True, modernize=True, wire_legacy_twins=True):
     """A client on a real synchronous emitter so dispatch is observable."""
     c = MessageBusClient.__new__(MessageBusClient)
-    c._send_lock = threading.Lock()
     c.emitter = EventEmitter()
     c.client = MagicMock()
     c._translator = NamespaceTranslator(modernize=modernize, emit_legacy=emit_legacy)
