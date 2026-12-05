@@ -77,7 +77,6 @@ class MessageCollector:
                 self.handlers[msg.data['handler']] = 0  # Reset timeout
                 all_collected = len(self.responses) == len(self.handlers)
                 if (all_collected or self.direct_return_func(msg)):
-                    self.queue.put(None)
                     self.all_collected.set()
 
         if self.on_response_callback:

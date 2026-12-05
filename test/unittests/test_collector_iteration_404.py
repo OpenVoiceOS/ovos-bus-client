@@ -37,6 +37,16 @@ class TestCollectorIteration(unittest.TestCase):
         self.assertEqual(c.collect(), [])
         self.assertEqual(_run(lambda: list(c)), [])
 
+    def test_handler_that_answers_before_the_next_registers(self):
+        c = MessageCollector(MagicMock(), Message("x"), 0, 0.1)
+        for i in range(3):
+            data = {"query": c.collect_id, "handler": i, "timeout": 1}
+            c._register_handler(Message("x.handling", data))
+            c._receive_response(Message("x.response", data))
+        c._wait_for_registered_handlers()
+        self.assertEqual(_run(lambda: [m.data["handler"] for m in c]), [0, 1, 2])
+        self.assertEqual(_run(lambda: next(c)), StopIteration)
+
 
 def _run(func, timeout=5):
     """Run ``func`` on a thread so a hang fails the test instead of the suite."""
