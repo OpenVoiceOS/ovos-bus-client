@@ -155,6 +155,59 @@ class TestRemovePlainTopic(unittest.TestCase):
         for fn in bus.emitter.listeners(PLAIN):
             fn(Message(PLAIN))
         self.assertEqual(calls, [])
+    def _assert_all_empty(self):
+        bus = self.bus
+        self.assertEqual(count(bus, MIGRATED), 0)
+        self.assertEqual(count(bus, PLAIN), 0)
+        self.assertEqual(bus._dedup_registrations, {})
+        self.assertEqual(bus._handler_guards, {})
+        self.assertEqual(bus.wrapped_funcs, {})
+
+    def test_collector_survives_removal_from_unrelated_topic(self):
+        bus = self.bus
+        bus.on_collect(MIGRATED, handler)
+        bus.remove("some.other.topic", handler)
+        self.assertEqual(count(bus, MIGRATED), 1)
+        self.assertIn(handler, bus.wrapped_funcs)
+        bus.remove(MIGRATED, handler)
+        self._assert_all_empty()
+
+    def test_collector_on_migrated_then_plain_handler(self):
+        bus = self.bus
+        bus.on_collect(MIGRATED, handler)
+        bus.on(PLAIN, handler)
+        bus.remove(PLAIN, handler)
+        self.assertEqual(count(bus, PLAIN), 0)
+        self.assertEqual(count(bus, MIGRATED), 1)
+        self.assertEqual(len(bus._dedup_registrations), 1)
+        self.assertEqual(len(bus._handler_guards), 1)
+        self.assertEqual(len(bus.wrapped_funcs), 1)
+        bus.remove(MIGRATED, handler)
+        self._assert_all_empty()
+
+    def test_plain_handler_then_collector_on_migrated(self):
+        bus = self.bus
+        bus.on(PLAIN, handler)
+        bus.on_collect(MIGRATED, handler)
+        bus.remove(PLAIN, handler)
+        self.assertEqual(count(bus, PLAIN), 0)
+        self.assertEqual(count(bus, MIGRATED), 1)
+        self.assertEqual(len(bus._dedup_registrations), 1)
+        self.assertEqual(len(bus._handler_guards), 1)
+        self.assertEqual(len(bus.wrapped_funcs), 1)
+        bus.remove(MIGRATED, handler)
+        self._assert_all_empty()
+
+    def test_migrated_handler_then_collector_on_plain(self):
+        bus = self.bus
+        bus.on(MIGRATED, handler)
+        bus.on_collect(PLAIN, handler)
+        bus.remove(PLAIN, handler)
+        self.assertEqual(count(bus, PLAIN), 0)
+        self.assertEqual(bus.wrapped_funcs, {})
+        self._assert_migrated_intact()
+        bus.remove(MIGRATED, handler)
+        self._assert_all_empty()
 
 
 if __name__ == "__main__":

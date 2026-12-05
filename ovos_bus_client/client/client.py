@@ -1278,7 +1278,7 @@ class MessageBusClient:
                 if target is not func:
                     self.wrapped_funcs.pop(func, None)
             self._release_intent_pair_guard(event_name)
-        elif func in self.wrapped_funcs:
+        elif func in self.wrapped_funcs and not regs:
             self._remove_wrapped(event_name, func)
         else:
             self._remove_normal(event_name, func)
