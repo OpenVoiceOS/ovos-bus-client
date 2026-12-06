@@ -1081,6 +1081,9 @@ class MessageBusClient:
                 self.emit(acknowledge)
                 func(CollectionMessage.from_message(msg, handler_id, collect_id))
 
+            # a repeat registration replaces the collector, as on() does
+            if (event_name, func) in self.wrapped_funcs:
+                self.remove(event_name, func)
             self.wrapped_funcs[(event_name, func)] = wrapper
             self.on(event_name, wrapper)
 

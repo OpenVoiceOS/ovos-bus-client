@@ -197,6 +197,35 @@ class TestOnCollectPerTopic(unittest.TestCase):
         bus.remove(MIG, handler)
         self._assert_clean()
 
+    def test_s10_repeat_on_collect_replaces_the_collector(self):
+        for topic in (PLAIN_A, MIG, "skill.x:intent.y"):
+            with self.subTest(topic=topic):
+                bus = self.bus
+                bus.on_collect(topic, handler)
+                bus.on_collect(topic, handler)
+                self.assertEqual(len(bus.emitter.listeners(topic)), 1)
+                bus.remove(topic, handler)
+                self.assertEqual(bus.emitter.listeners(topic), [])
+                self.assertEqual(self._sizes(), self.before)
+                self.assertEqual(bus._intent_pair_guards, {})
+
+    def test_repeat_on_collect_runs_the_handler_once_with_the_last_timeout(self):
+        bus = self.bus
+        acks = []
+        bus.emit = acks.append
+        calls = threading.Semaphore(0)
+
+        def collect(msg):
+            calls.release()
+
+        bus.on_collect(PLAIN_A, collect, timeout=1)
+        bus.on_collect(PLAIN_A, collect, timeout=7)
+        bus.emitter.emit(PLAIN_A, Message(PLAIN_A, context={"__collect_id__": "q1"}))
+        self.assertTrue(calls.acquire(timeout=5))
+        self.assertFalse(calls.acquire(timeout=0.5))
+        self.assertEqual([(m.msg_type, m.data["timeout"]) for m in acks],
+                         [(PLAIN_A + ".handling", 7)])
+
 
 if __name__ == "__main__":
     unittest.main()
