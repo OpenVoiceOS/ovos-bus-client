@@ -96,7 +96,7 @@ class TestRemovePlainTopic(unittest.TestCase):
         bus.on_collect(PLAIN, handler)
         bus.remove(PLAIN, handler)
         self.assertEqual(count(bus, PLAIN), 0)
-        self.assertNotIn(handler, bus.wrapped_funcs)
+        self.assertNotIn((PLAIN, handler), bus.wrapped_funcs)
         self._assert_migrated_intact()
 
     def test_on_collect_on_migrated_topic_still_removed(self):
@@ -107,7 +107,7 @@ class TestRemovePlainTopic(unittest.TestCase):
         self.assertEqual(count(bus, MIGRATED), 0)
         self.assertEqual(bus._dedup_registrations, {})
         self.assertEqual(bus._handler_guards, {})
-        self.assertNotIn(handler, bus.wrapped_funcs)
+        self.assertNotIn((MIGRATED, handler), bus.wrapped_funcs)
 
     def test_intent_pair_guard_survives_plain_removal(self):
         bus = self.bus
@@ -168,7 +168,7 @@ class TestRemovePlainTopic(unittest.TestCase):
         bus.on_collect(MIGRATED, handler)
         bus.remove("some.other.topic", handler)
         self.assertEqual(count(bus, MIGRATED), 1)
-        self.assertIn(handler, bus.wrapped_funcs)
+        self.assertIn((MIGRATED, handler), bus.wrapped_funcs)
         bus.remove(MIGRATED, handler)
         self._assert_all_empty()
 
