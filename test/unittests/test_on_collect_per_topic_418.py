@@ -76,7 +76,7 @@ class TestOnCollectPerTopic(unittest.TestCase):
         bus.remove(MIG, handler)
         self._assert_clean()
 
-    def test_s6_migrated_on_then_plain_collector_remove_plain_first(self):
+    def test_s6_migrated_on_then_plain_collector_remove_migrated_first(self):
         bus = self.bus
         bus.on(MIG, handler)
         bus.on_collect(PLAIN_A, handler)
@@ -84,7 +84,7 @@ class TestOnCollectPerTopic(unittest.TestCase):
         bus.remove(PLAIN_A, handler)
         self._assert_clean()
 
-    def test_s7_migrated_on_then_plain_collector_remove_migrated_first(self):
+    def test_s7_migrated_on_then_plain_collector_remove_plain_first(self):
         bus = self.bus
         bus.on(MIG, handler)
         bus.on_collect(PLAIN_A, handler)
@@ -150,6 +150,23 @@ class TestOnCollectPerTopic(unittest.TestCase):
         self.assertTrue(done.wait(5))
         self.assertEqual(seen, [PLAIN_A])
         self.assertEqual(len(bus.emitter.listeners(PLAIN_B)), 1)
+
+    def test_remove_all_listeners_survives_a_collector_added_meanwhile(self):
+        bus = self.bus
+
+        class Topic(str):
+            """Its comparison adds a collector, as a second thread can."""
+            __hash__ = str.__hash__
+
+            def __eq__(self, other):
+                if ("late.topic", handler) not in bus.wrapped_funcs:
+                    bus.on_collect("late.topic", handler)
+                return str.__eq__(self, other)
+
+        bus.on_collect(Topic(PLAIN_A), handler)
+        bus.remove_all_listeners(OTHER)
+        self.assertIn((PLAIN_A, handler), bus.wrapped_funcs)
+        self.assertIn(("late.topic", handler), bus.wrapped_funcs)
 
 
 if __name__ == "__main__":

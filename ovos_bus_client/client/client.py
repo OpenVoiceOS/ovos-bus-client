@@ -1321,8 +1321,8 @@ class MessageBusClient:
         if event_name is None:
             raise ValueError
         self.emitter.remove_all_listeners(event_name)
-        for key in [k for k in self.wrapped_funcs if k[0] == event_name]:
-            self.wrapped_funcs.pop(key)
+        for key in [k for k in list(self.wrapped_funcs) if k[0] == event_name]:
+            self.wrapped_funcs.pop(key, None)
         for func, regs in list(self._dedup_registrations.items()):
             for ev, wrapped in [r for r in regs if r[0] == event_name]:
                 self._forget_dedup_entry(func, ev, wrapped)
