@@ -168,6 +168,22 @@ class TestOnCollectPerTopic(unittest.TestCase):
         self.assertIn((PLAIN_A, handler), bus.wrapped_funcs)
         self.assertIn(("late.topic", handler), bus.wrapped_funcs)
 
+    def test_remove_survives_a_slot_removed_meanwhile(self):
+        bus = self.bus
+
+        class Vanishing(dict):
+            """Its membership test drops the slot, as a second thread can."""
+
+            def __contains__(self, key):
+                found = super().__contains__(key)
+                self.pop(key, None)
+                return found
+
+        bus.wrapped_funcs = Vanishing()
+        bus.on_collect(PLAIN_A, handler)
+        bus.remove(PLAIN_A, handler)
+        self.assertEqual(dict(bus.wrapped_funcs), {})
+
 
 if __name__ == "__main__":
     unittest.main()
