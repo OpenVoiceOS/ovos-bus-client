@@ -1075,7 +1075,7 @@ class MessageBusClient:
             self.emit(acknowledge)
             func(CollectionMessage.from_message(msg, handler_id, collect_id))
 
-        self.wrapped_funcs[func] = wrapper
+        self.wrapped_funcs[(event_name, func)] = wrapper
         self.on(event_name, wrapper)
 
     def wait_for_message(self, message_type: str,
@@ -1260,11 +1260,11 @@ class MessageBusClient:
 
     def remove(self, event_name: str, func: Callable[[Message], Any]):
         """Remove a callback registered with on(), once() or on_collect()."""
-        # on_collect() registers a collector wrapper (tracked in wrapped_funcs);
-        # resolve it so a migrated on_collect() subscription is also torn down at
-        # the dedup layer (whose registration is keyed by the collector wrapper,
-        # not the public func).
-        target = self.wrapped_funcs.get(func, func)
+        # on_collect() registers a collector wrapper per (topic, func) in
+        # wrapped_funcs; resolve it so a migrated on_collect() subscription is
+        # also torn down at the dedup layer (whose registration is keyed by the
+        # collector wrapper, not the public func).
+        target = self.wrapped_funcs.get((event_name, func), func)
         regs = self._dedup_registrations.get(target)
         # A handler on a migrated topic is also a key here: only a registration
         # for this event_name is a dedup removal, anything else is a plain one.
@@ -1276,9 +1276,9 @@ class MessageBusClient:
                 self._dedup_registrations.pop(target, None)
                 self._handler_guards.pop(target, None)
                 if target is not func:
-                    self.wrapped_funcs.pop(func, None)
+                    self.wrapped_funcs.pop((event_name, func), None)
             self._release_intent_pair_guard(event_name)
-        elif func in self.wrapped_funcs and not regs:
+        elif (event_name, func) in self.wrapped_funcs and not regs:
             self._remove_wrapped(event_name, func)
         else:
             self._remove_normal(event_name, func)
@@ -1301,9 +1301,9 @@ class MessageBusClient:
         self._intent_pair_guards.pop(pair_key, None)
 
     def _remove_wrapped(self, event_name, external_func):
-        """Remove a wrapped function."""
+        """Remove the collector wrapper of this topic and handler."""
 
-        wrapper = self.wrapped_funcs.pop(external_func)
+        wrapper = self.wrapped_funcs.pop((event_name, external_func))
         self._remove_normal(event_name, wrapper)
 
     def _remove_normal(self, event_name, func):
@@ -1321,6 +1321,8 @@ class MessageBusClient:
         if event_name is None:
             raise ValueError
         self.emitter.remove_all_listeners(event_name)
+        for key in [k for k in list(self.wrapped_funcs) if k[0] == event_name]:
+            self.wrapped_funcs.pop(key, None)
         for func, regs in list(self._dedup_registrations.items()):
             for ev, wrapped in [r for r in regs if r[0] == event_name]:
                 self._forget_dedup_entry(func, ev, wrapped)
