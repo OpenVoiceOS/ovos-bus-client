@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.38a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.38a1) (2026-12-06)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.37a1...2.11.38a1)
+
+**Merged pull requests:**
+
+- fix: one lock for the handler registries of MessageBusClient [\#431](https://github.com/OpenVoiceOS/ovos-bus-client/pull/431) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.37a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.37a1) (2026-12-06)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.36a1...2.11.37a1)
@@ -365,10 +373,6 @@
 ## [2.11.0a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.0a1) (2026-09-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.10.1a1...2.11.0a1)
-
-**Merged pull requests:**
-
-- feat: scheduled events service and client \(SCHEDULER-1\) [\#311](https://github.com/OpenVoiceOS/ovos-bus-client/pull/311) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.10.1a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.10.1a1) (2026-09-01)
 
