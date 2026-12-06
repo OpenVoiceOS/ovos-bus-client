@@ -1303,8 +1303,9 @@ class MessageBusClient:
     def _remove_wrapped(self, event_name, external_func):
         """Remove the collector wrapper of this topic and handler."""
 
-        wrapper = self.wrapped_funcs.pop((event_name, external_func))
-        self._remove_normal(event_name, wrapper)
+        wrapper = self.wrapped_funcs.pop((event_name, external_func), None)
+        if wrapper is not None:
+            self._remove_normal(event_name, wrapper)
 
     def _remove_normal(self, event_name, func):
         try:
