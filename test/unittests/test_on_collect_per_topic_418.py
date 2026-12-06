@@ -184,6 +184,19 @@ class TestOnCollectPerTopic(unittest.TestCase):
         bus.remove(PLAIN_A, handler)
         self.assertEqual(dict(bus.wrapped_funcs), {})
 
+    def test_remove_survives_a_registration_removed_meanwhile(self):
+        bus = self.bus
+        bus.on(MIG, handler)
+        remove_normal = bus._remove_normal
+
+        def and_a_second_remover(event_name, wrapped):
+            remove_normal(event_name, wrapped)
+            bus.remove_all_listeners(event_name)  # as a second thread can
+
+        bus._remove_normal = and_a_second_remover
+        bus.remove(MIG, handler)
+        self._assert_clean()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1271,7 +1271,10 @@ class MessageBusClient:
         if regs and any(ev == event_name for ev, _ in regs):
             for ev, wrapped in [r for r in regs if r[0] == event_name]:
                 self._remove_normal(ev, wrapped)
-                regs.remove((ev, wrapped))
+                try:
+                    regs.remove((ev, wrapped))
+                except ValueError:  # a second thread removed it
+                    pass
             if not regs:
                 self._dedup_registrations.pop(target, None)
                 self._handler_guards.pop(target, None)
