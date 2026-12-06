@@ -88,6 +88,8 @@ def handle_question(cmessage):
 bus.on_collect("question:query", handle_question, timeout=2)
 ```
 
+A handler has one collector for each topic. A second `on_collect` call with the same topic and handler replaces the first, and the last `timeout` applies. `bus.remove(topic, handler)` removes the collector of that topic.
+
 Wrapper at `ovos_bus_client/client/client.py:225`.
 
 ### What you get back
