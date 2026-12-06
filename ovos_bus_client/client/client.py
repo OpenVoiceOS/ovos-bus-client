@@ -9,7 +9,7 @@ from ovos_utils import json_dumps
 
 from os import getpid
 import queue as _queue
-from threading import Event, Lock, Thread
+from threading import Event, Lock, RLock, Thread
 from typing import Union, Callable, Any, Dict, List, Optional
 from uuid import uuid4
 
@@ -478,6 +478,7 @@ class MessageBusClient:
     _sender_dropped = 0
     # shared by such instances; __init__ makes a lock per instance
     _send_lock = Lock()
+    _registry_lock = RLock()
     _sender_dropped_logged_at = 0.0
     #: how long close() lets the sender finish draining before the socket is
     #: closed underneath it
@@ -544,6 +545,10 @@ class MessageBusClient:
         # is set; frames from concurrent emit() calls would interleave.
         self._send_lock = Lock()
         self._run_thread = None
+        # Held by on(), once(), on_collect(), remove() and
+        # remove_all_listeners(). Dispatch does not take it, so a handler may
+        # register or remove a handler.
+        self._registry_lock = RLock()
         self.wrapped_funcs = {}
         # namespace translation on emit (orthogonal, both ON by default during
         # the migration window so every migrated event travels on BOTH the
@@ -1065,18 +1070,19 @@ class MessageBusClient:
         ``failure()``.
         """
 
-        def wrapper(msg):
-            collect_id = msg.context['__collect_id__']
-            handler_id = str(uuid4())
-            acknowledge = msg.reply(msg.msg_type + '.handling',
-                                    data={'query': collect_id,
-                                          'handler': handler_id,
-                                          'timeout': timeout})
-            self.emit(acknowledge)
-            func(CollectionMessage.from_message(msg, handler_id, collect_id))
+        with self._registry_lock:
+            def wrapper(msg):
+                collect_id = msg.context['__collect_id__']
+                handler_id = str(uuid4())
+                acknowledge = msg.reply(msg.msg_type + '.handling',
+                                        data={'query': collect_id,
+                                              'handler': handler_id,
+                                              'timeout': timeout})
+                self.emit(acknowledge)
+                func(CollectionMessage.from_message(msg, handler_id, collect_id))
 
-        self.wrapped_funcs[(event_name, func)] = wrapper
-        self.on(event_name, wrapper)
+            self.wrapped_funcs[(event_name, func)] = wrapper
+            self.on(event_name, wrapper)
 
     def wait_for_message(self, message_type: str,
                          timeout: Union[int, float] = 3.0) -> Optional[Message]:
@@ -1115,36 +1121,37 @@ class MessageBusClient:
 
     def on(self, event_name: str, func: Callable[[Message], Any]):
         """Call ``func`` with every ``event_name`` message."""
-        # Topics that participate in the namespace migration are wrapped with the
-        # shared mirror-guard so a handler subscribed to BOTH the legacy and the
-        # ovos.* topic runs once (the migration window's mirror is dropped).
-        # Everything else registers straight through.
-        guard = self._mirror_guard_for(event_name, func)
-        if guard is not None:
-            # Re-registering the SAME (event_name, func) pair used to be
-            # harmless: pyee's EventEmitter keys its listener OrderedDict by
-            # the handler object, so an equal bound method collapsed onto
-            # the same slot instead of firing twice. Minting a fresh
-            # ``wrapped`` closure on every call broke that -- pyee saw a new,
-            # distinct object each time and fired both. Reuse the existing
-            # wrapper for this exact (event_name, func) pair so
-            # re-registering it re-adds the SAME closure pyee already knows,
-            # restoring the original idempotent-registration behaviour.
-            existing = self._dedup_registrations.get(func, [])
-            for ev, wrapped in existing:
-                if ev == event_name:
-                    self.emitter.on(event_name, wrapped)
-                    return
+        with self._registry_lock:
+            # Topics that participate in the namespace migration are wrapped with the
+            # shared mirror-guard so a handler subscribed to BOTH the legacy and the
+            # ovos.* topic runs once (the migration window's mirror is dropped).
+            # Everything else registers straight through.
+            guard = self._mirror_guard_for(event_name, func)
+            if guard is not None:
+                # Re-registering the SAME (event_name, func) pair used to be
+                # harmless: pyee's EventEmitter keys its listener OrderedDict by
+                # the handler object, so an equal bound method collapsed onto
+                # the same slot instead of firing twice. Minting a fresh
+                # ``wrapped`` closure on every call broke that -- pyee saw a new,
+                # distinct object each time and fired both. Reuse the existing
+                # wrapper for this exact (event_name, func) pair so
+                # re-registering it re-adds the SAME closure pyee already knows,
+                # restoring the original idempotent-registration behaviour.
+                existing = self._dedup_registrations.get(func, [])
+                for ev, wrapped in existing:
+                    if ev == event_name:
+                        self.emitter.on(event_name, wrapped)
+                        return
 
-            def wrapped(message=None):
-                if guard(message):
-                    return
-                return func(message)
+                def wrapped(message=None):
+                    if guard(message):
+                        return
+                    return func(message)
 
-            self.emitter.on(event_name, wrapped)
-            self._dedup_registrations.setdefault(func, []).append((event_name, wrapped))
-            return
-        self.emitter.on(event_name, func)
+                self.emitter.on(event_name, wrapped)
+                self._dedup_registrations.setdefault(func, []).append((event_name, wrapped))
+                return
+            self.emitter.on(event_name, func)
 
     def _mirror_guard_for(self, event_name: str, func: Callable) -> Optional[Callable]:
         """The mirror guard a registration on ``event_name`` must wrap with.
@@ -1206,38 +1213,39 @@ class MessageBusClient:
 
     def once(self, event_name: str, func: Callable[[Message], Any]):
         """Call ``func`` with the next ``event_name`` message only."""
-        # Route once() through the same guard-selection as on() (see
-        # _mirror_guard_for): a handler that hears both spellings of a
-        # mirrored dispatch via once() must still fire exactly once, not
-        # twice.
-        guard = self._mirror_guard_for(event_name, func)
-        if guard is not None:
-            existing = self._dedup_registrations.get(func, [])
-            for ev, wrapped in existing:
-                if ev == event_name:
-                    # A once() re-registration of a still-pending
-                    # (event_name, func) pair reuses the SAME wrapper
-                    # pyee already knows -- same rationale as on()'s
-                    # reuse branch.
-                    self.emitter.once(event_name, wrapped)
-                    return
+        with self._registry_lock:
+            # Route once() through the same guard-selection as on() (see
+            # _mirror_guard_for): a handler that hears both spellings of a
+            # mirrored dispatch via once() must still fire exactly once, not
+            # twice.
+            guard = self._mirror_guard_for(event_name, func)
+            if guard is not None:
+                existing = self._dedup_registrations.get(func, [])
+                for ev, wrapped in existing:
+                    if ev == event_name:
+                        # A once() re-registration of a still-pending
+                        # (event_name, func) pair reuses the SAME wrapper
+                        # pyee already knows -- same rationale as on()'s
+                        # reuse branch.
+                        self.emitter.once(event_name, wrapped)
+                        return
 
-            def wrapped(message=None):
-                # pyee's once() already removes this closure from the
-                # emitter the instant it fires (whether or not the guard
-                # below goes on to suppress the call), so drop our own
-                # bookkeeping for it here too -- otherwise a later on()/
-                # once() for this (event_name, func) pair would try to
-                # reuse a wrapper pyee no longer holds.
-                self._forget_dedup_entry(func, event_name, wrapped)
-                if guard(message):
-                    return
-                return func(message)
+                def wrapped(message=None):
+                    # pyee's once() already removes this closure from the
+                    # emitter the instant it fires (whether or not the guard
+                    # below goes on to suppress the call), so drop our own
+                    # bookkeeping for it here too -- otherwise a later on()/
+                    # once() for this (event_name, func) pair would try to
+                    # reuse a wrapper pyee no longer holds.
+                    self._forget_dedup_entry(func, event_name, wrapped)
+                    if guard(message):
+                        return
+                    return func(message)
 
-            self.emitter.once(event_name, wrapped)
-            self._dedup_registrations.setdefault(func, []).append((event_name, wrapped))
-            return
-        self.emitter.once(event_name, func)
+                self.emitter.once(event_name, wrapped)
+                self._dedup_registrations.setdefault(func, []).append((event_name, wrapped))
+                return
+            self.emitter.once(event_name, func)
 
     def _forget_dedup_entry(self, func, event_name, wrapped):
         """Drop one wrapper's bookkeeping after pyee auto-removes it (once()).
@@ -1246,45 +1254,47 @@ class MessageBusClient:
         fired once() registration leaves no stale entry for a later on()/
         once() call on the same (event_name, func) pair to (mis)reuse.
         """
-        regs = self._dedup_registrations.get(func)
-        if not regs:
-            return
-        try:
-            regs.remove((event_name, wrapped))
-        except ValueError:
-            return
-        if not regs:
-            self._dedup_registrations.pop(func, None)
-            self._handler_guards.pop(func, None)
-        self._release_intent_pair_guard(event_name)
+        with self._registry_lock:
+            regs = self._dedup_registrations.get(func)
+            if not regs:
+                return
+            try:
+                regs.remove((event_name, wrapped))
+            except ValueError:
+                return
+            if not regs:
+                self._dedup_registrations.pop(func, None)
+                self._handler_guards.pop(func, None)
+            self._release_intent_pair_guard(event_name)
 
     def remove(self, event_name: str, func: Callable[[Message], Any]):
         """Remove a callback registered with on(), once() or on_collect()."""
-        # on_collect() registers a collector wrapper per (topic, func) in
-        # wrapped_funcs; resolve it so a migrated on_collect() subscription is
-        # also torn down at the dedup layer (whose registration is keyed by the
-        # collector wrapper, not the public func).
-        target = self.wrapped_funcs.get((event_name, func), func)
-        regs = self._dedup_registrations.get(target)
-        # A handler on a migrated topic is also a key here: only a registration
-        # for this event_name is a dedup removal, anything else is a plain one.
-        if regs and any(ev == event_name for ev, _ in regs):
-            for ev, wrapped in [r for r in regs if r[0] == event_name]:
-                self._remove_normal(ev, wrapped)
-                try:
-                    regs.remove((ev, wrapped))
-                except ValueError:  # a second thread removed it
-                    pass
-            if not regs:
-                self._dedup_registrations.pop(target, None)
-                self._handler_guards.pop(target, None)
-                if target is not func:
-                    self.wrapped_funcs.pop((event_name, func), None)
-            self._release_intent_pair_guard(event_name)
-        elif (event_name, func) in self.wrapped_funcs and not regs:
-            self._remove_wrapped(event_name, func)
-        else:
-            self._remove_normal(event_name, func)
+        with self._registry_lock:
+            # on_collect() registers a collector wrapper per (topic, func) in
+            # wrapped_funcs; resolve it so a migrated on_collect() subscription is
+            # also torn down at the dedup layer (whose registration is keyed by the
+            # collector wrapper, not the public func).
+            target = self.wrapped_funcs.get((event_name, func), func)
+            regs = self._dedup_registrations.get(target)
+            # A handler on a migrated topic is also a key here: only a registration
+            # for this event_name is a dedup removal, anything else is a plain one.
+            if regs and any(ev == event_name for ev, _ in regs):
+                for ev, wrapped in [r for r in regs if r[0] == event_name]:
+                    self._remove_normal(ev, wrapped)
+                    try:
+                        regs.remove((ev, wrapped))
+                    except ValueError:  # a second thread removed it
+                        pass
+                if not regs:
+                    self._dedup_registrations.pop(target, None)
+                    self._handler_guards.pop(target, None)
+                    if target is not func:
+                        self.wrapped_funcs.pop((event_name, func), None)
+                self._release_intent_pair_guard(event_name)
+            elif (event_name, func) in self.wrapped_funcs and not regs:
+                self._remove_wrapped(event_name, func)
+            else:
+                self._remove_normal(event_name, func)
 
     def _release_intent_pair_guard(self, event_name: str):
         """Drop the pair guard once nothing is registered on either spelling.
@@ -1322,14 +1332,15 @@ class MessageBusClient:
                 LOG.debug("Not able to find '%s'", event_name)
 
     def remove_all_listeners(self, event_name: str):
-        if event_name is None:
-            raise ValueError
-        self.emitter.remove_all_listeners(event_name)
-        for key in [k for k in list(self.wrapped_funcs) if k[0] == event_name]:
-            self.wrapped_funcs.pop(key, None)
-        for func, regs in list(self._dedup_registrations.items()):
-            for ev, wrapped in [r for r in regs if r[0] == event_name]:
-                self._forget_dedup_entry(func, ev, wrapped)
+        with self._registry_lock:
+            if event_name is None:
+                raise ValueError
+            self.emitter.remove_all_listeners(event_name)
+            for key in [k for k in list(self.wrapped_funcs) if k[0] == event_name]:
+                self.wrapped_funcs.pop(key, None)
+            for func, regs in list(self._dedup_registrations.items()):
+                for ev, wrapped in [r for r in regs if r[0] == event_name]:
+                    self._forget_dedup_entry(func, ev, wrapped)
 
     def run_forever(self):
         """

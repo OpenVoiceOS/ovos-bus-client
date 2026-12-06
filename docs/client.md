@@ -68,6 +68,8 @@ bus.remove(event_name, handler)    # unregister
 bus.remove_all_listeners(event_name)
 ```
 
+These methods and `on_collect` are safe to call from any thread, and from inside a handler. One lock serialises them. Message dispatch does not take that lock, so a registration does not wait for a running handler.
+
 Handlers are plain callables that take a single `Message` argument
 (`client.py:300-356`). They run on the bus thread; long blocking work in a
 handler blocks the bus loop — spin up a worker thread for anything heavy.
