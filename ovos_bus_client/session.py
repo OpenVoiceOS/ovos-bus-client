@@ -1242,20 +1242,23 @@ class Session(_SpecSession):
     def _pairs_to_handler_objects(value) -> List[Dict[str, Any]]:
         """Translate the legacy active_skills shapes into spec handler objects.
 
-        A `[skill_id, activated_at]` pair or a bare `skill_id` string becomes
-        a `{skill_id, activated_at}` object. Any other entry is passed as it
-        is, for the parent to validate.
+        A `[skill_id, activated_at]` pair becomes a `{skill_id, activated_at}`
+        object. A bare `skill_id` string, a `[skill_id]` pair or a
+        `[skill_id, None]` pair becomes a `{skill_id}` object with no
+        `activated_at`: the parent gives it the current time (CONVERSE-1
+        §2.1). Any other entry is passed as it is, for the parent to validate.
         """
         out: List[Dict[str, Any]] = []
         for entry in value or []:
             if isinstance(entry, dict):
                 out.append(entry)
             elif isinstance(entry, str):
-                out.append({"skill_id": entry, "activated_at": None})
+                out.append({"skill_id": entry})
             elif isinstance(entry, (list, tuple)) and entry:
-                skill_id = entry[0]
-                activated_at = entry[1] if len(entry) > 1 else None
-                out.append({"skill_id": skill_id, "activated_at": activated_at})
+                handler = {"skill_id": entry[0]}
+                if len(entry) > 1 and entry[1] is not None:
+                    handler["activated_at"] = entry[1]
+                out.append(handler)
             else:
                 out.append(entry)
         return out
@@ -1386,6 +1389,11 @@ class Session(_SpecSession):
         LOG.warning("update_history has been deprecated, "
                     "session no longer has a message history")
 
+    @classmethod
+    def from_dict(cls, payload: Optional[Dict[str, Any]]) -> "Session":
+        """Same as `deserialize`, so that the legacy aliases survive."""
+        return cls.deserialize(payload)
+
     @staticmethod
     def deserialize(data: Dict):
         """
@@ -1423,10 +1431,22 @@ class Session(_SpecSession):
 
         # the legacy aliases seed the canonical stores only when the
         # canonical keys are absent
-        active = Session._pairs_to_handler_objects(data.get("active_skills") or [])
+        active = []
+        legacy = data.get("active_skills")
+        if legacy is not None and "active_handlers" not in canonical_kwargs:
+            try:
+                if not isinstance(legacy, (list, tuple)):
+                    raise MalformedSession(
+                        f"expected an array, got {type(legacy).__name__}")
+                active = Session._pairs_to_handler_objects(legacy)
+                if active:
+                    _SpecSession(active_handlers=active)
+            except MalformedSession as error:
+                LOG.warning(
+                    "OVOS-SESSION-1 §2: `active_skills` is malformed (%s); "
+                    "treating as omitted", error)
+                active = []
         states = data.get("utterance_states") or {}
-        if "active_handlers" in canonical_kwargs:
-            active = []
         if "response_mode" in canonical_kwargs:
             states = {}
 
