@@ -212,6 +212,8 @@ class AsyncMessageBusClient:
         self.config = MessageBusClientConf(config.host, config.port,
                                            config.route, config.ssl)
         self.emitter = AsyncIOEventEmitter()
+        # pyee re-raises a handler error out of emit() when "error" has no listener
+        self.emitter.on("error", self._log_handler_error)
         self._ws: Optional[websockets.WebSocketClientProtocol] = None
         self._connected = asyncio.Event()
         self._listen_task: Optional[asyncio.Task] = None
@@ -249,6 +251,10 @@ class AsyncMessageBusClient:
                         "and will stop being served",
                         _NEXT_MAJOR_VERSION)
         self.on("ovos.session.update_default", self._on_default_session_update)
+
+    @staticmethod
+    def _log_handler_error(exc: Exception):
+        LOG.error("AsyncMessageBusClient handler raised: %r", exc, exc_info=exc)
 
     @staticmethod
     def build_url(host: str, port: int, route: str, ssl: bool) -> str:
