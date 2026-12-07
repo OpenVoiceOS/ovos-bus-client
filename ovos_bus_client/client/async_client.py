@@ -36,7 +36,8 @@ from ovos_spec_tools.intent_topics import (canonical_intent_topic,
                                            is_intent_topic)
 from ovos_spec_tools.messages import NamespaceTranslator
 
-from ovos_bus_client.client.client import (_bus_flag,
+from ovos_bus_client.client.client import (_as_text,
+                                           _bus_flag,
                                            _compute_legacy_intent_twin,
                                            _compute_legacy_namespace_twin,
                                            _verbatim_copy,
@@ -44,7 +45,7 @@ from ovos_bus_client.client.client import (_bus_flag,
                                            NAMESPACE_COMPAT_TWIN_KEY,
                                            twin_witness_book)
 from ovos_bus_client.conf import load_message_bus_config, MessageBusClientConf
-from ovos_bus_client.message import Message, CollectionMessage
+from ovos_bus_client.message import Message, CollectionMessage, MalformedMessage
 from ovos_bus_client.session import (SessionManager, Session, DEFAULT_SESSION_ID,
                                      MalformedSession, resolve_session_id,
                                      session_carrier, _NEXT_MAJOR_VERSION)
@@ -316,7 +317,14 @@ class AsyncMessageBusClient:
             self.emitter.emit("close")
 
     async def _on_message(self, raw: str):
-        parsed = Message.deserialize(raw)
+        raw = _as_text(raw)
+        if raw is None:
+            return
+        try:
+            parsed = Message.deserialize(raw)
+        except MalformedMessage as e:
+            LOG.warning("discarding malformed bus message: %s", e)
+            return
         # see MessageBusClient._take_inbound_session -- the §5.1 arrival fold
         # is orchestrator-intake-only; this client only tracks named sessions.
         try:
