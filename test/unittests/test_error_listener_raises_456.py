@@ -1,0 +1,139 @@
+"""An error listener that raises does not recurse and does not end the receive loop."""
+
+import asyncio
+import json
+import unittest
+from unittest.mock import MagicMock, patch
+
+from ovos_utils.log import LOG
+
+from ovos_bus_client.client import MessageBusClient
+from ovos_bus_client.client.async_client import AsyncMessageBusClient
+
+
+class _FakeWs:
+    def __init__(self, frames):
+        self._frames = list(frames)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._frames:
+            return self._frames.pop(0)
+        raise StopAsyncIteration
+
+
+def _bus(frames):
+    with patch("ovos_bus_client.client.async_client.load_message_bus_config") as cfg:
+        cfg.return_value = MagicMock(host="localhost", port=8181, route="/core", ssl=False)
+        bus = AsyncMessageBusClient()
+    bus._connected.set()
+    bus._ws = _FakeWs(frames)
+    return bus
+
+
+def _frame(topic, n):
+    return json.dumps({"type": topic, "data": {"n": n}, "context": {}})
+
+
+class TestAsyncErrorListenerRaises(unittest.IsolatedAsyncioTestCase):
+
+    async def _run(self, bus):
+        with patch.object(LOG, "error") as error, \
+                patch.object(LOG, "exception") as exception:
+            await bus._recv_loop()
+            for _ in range(5):
+                await asyncio.sleep(0)
+        return error, exception
+
+    async def _scenario(self, bad):
+        bus = _bus([_frame("t.x", 1), _frame("t.y", 2)])
+        seen, got, events = [], [], []
+        exc = ZeroDivisionError("handler")
+
+        def boom(m):
+            raise exc
+
+        bus.on("t.x", boom)
+        bus.on("t.y", lambda m: got.append((m.msg_type, m.data)))
+        bus.on("close", lambda *a: events.append("close"))
+        bus.on("error", bad)
+        bus.on("error", seen.append)
+        error, exception = await self._run(bus)
+        self.assertEqual(got, [("t.y", {"n": 2})])
+        self.assertEqual(events, ["close"])
+        self.assertEqual(exception.call_count, 0)
+        self.assertEqual(len(seen), 1)
+        self.assertIs(seen[0], exc)
+        return [c.kwargs["exc_info"] for c in error.call_args_list]
+
+    async def test_sync_listener_raises(self):
+        bad_exc = ValueError("bad listener")
+
+        def bad(e):
+            raise bad_exc
+
+        logged = await self._scenario(bad)
+        self.assertEqual(len(logged), 2)
+        self.assertEqual([e for e in logged if e is bad_exc], [bad_exc])
+
+    async def test_coroutine_listener_raises(self):
+        bad_exc = ValueError("bad listener")
+
+        async def bad(e):
+            raise bad_exc
+
+        logged = await self._scenario(bad)
+        self.assertEqual(len(logged), 2)
+        self.assertEqual([e for e in logged if e is bad_exc], [bad_exc])
+
+    async def test_handler_error_without_faulty_listener_is_logged_once(self):
+        bus = _bus([_frame("t.x", 1), _frame("t.y", 2)])
+        got = []
+        exc = RuntimeError("boom")
+
+        def boom(m):
+            raise exc
+
+        bus.on("t.x", boom)
+        bus.on("t.y", lambda m: got.append(m.data["n"]))
+        error, exception = await self._run(bus)
+        self.assertEqual(got, [2])
+        self.assertEqual(error.call_count, 1)
+        self.assertIs(error.call_args.kwargs["exc_info"], exc)
+
+
+class TestSyncErrorListenerRaises(unittest.TestCase):
+
+    def test_error_listener_raises(self):
+        with patch("ovos_bus_client.client.client.load_message_bus_config") as cfg:
+            cfg.return_value = MagicMock(host="localhost", port=8181, route="/core", ssl=False)
+            bus = MessageBusClient()
+        exc = ZeroDivisionError("handler")
+        bad_exc = ValueError("bad listener")
+        bad_calls, seen = [], []
+
+        def boom():
+            raise exc
+
+        def bad(e):
+            bad_calls.append(e)
+            raise bad_exc
+
+        bus.emitter.on("t.x", boom)
+        bus.emitter.on("error", bad)
+        bus.emitter.on("error", seen.append)
+        with patch.object(LOG, "error") as error:
+            bus.emitter.emit("t.x")
+            bus.emitter.shutdown(wait=True)
+        self.assertEqual(bad_calls, [exc])
+        self.assertEqual(seen, [exc])
+        self.assertEqual([c.kwargs["exc_info"] for c in error.call_args_list], [bad_exc])
+
+    def test_error_without_listener_still_raises(self):
+        with patch("ovos_bus_client.client.client.load_message_bus_config") as cfg:
+            cfg.return_value = MagicMock(host="localhost", port=8181, route="/core", ssl=False)
+            bus = MessageBusClient()
+        with self.assertRaises(ZeroDivisionError):
+            bus.emitter.emit("error", ZeroDivisionError("x"))

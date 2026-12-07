@@ -14,16 +14,12 @@ from typing import Union, Callable, Any, Dict, List, Optional
 from uuid import uuid4
 
 from ovos_utils.log import LOG
-try:
-    from pyee import ExecutorEventEmitter
-except (ImportError, ModuleNotFoundError):
-    from pyee.executor import ExecutorEventEmitter
-
 from websocket import (WebSocketApp,
                        WebSocketAddressException,
                        WebSocketConnectionClosedException,
                        WebSocketTimeoutException)
 
+from ovos_bus_client.client.error_guard import GuardedExecutorEmitter
 from ovos_bus_client.client.collector import (MessageCollector, BOTH_DIRECTIONS,
                                               namespace_counterpart)
 from ovos_bus_client.client.waiter import MessageWaiter
@@ -516,7 +512,7 @@ class MessageBusClient:
 
         self.config = MessageBusClientConf(config.host, config.port,
                                            config.route, config.ssl)
-        self.emitter = emitter or ExecutorEventEmitter()
+        self.emitter = emitter or GuardedExecutorEmitter()
         self.client = self.create_client()
         self.retry = self.RECONNECT_INITIAL_S
         self.connected_event = Event()
