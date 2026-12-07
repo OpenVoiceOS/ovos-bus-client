@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.40a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.40a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.39a1...2.11.40a1)
+
+**Merged pull requests:**
+
+- fix: no upper bound on our own packages [\#435](https://github.com/OpenVoiceOS/ovos-bus-client/pull/435) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.39a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.39a1) (2026-12-06)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.38a1...2.11.39a1)
