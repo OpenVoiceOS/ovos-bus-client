@@ -24,7 +24,8 @@ from websocket import (WebSocketApp,
                        WebSocketConnectionClosedException,
                        WebSocketTimeoutException)
 
-from ovos_bus_client.client.collector import MessageCollector, namespace_counterpart
+from ovos_bus_client.client.collector import (MessageCollector, BOTH_DIRECTIONS,
+                                              namespace_counterpart)
 from ovos_bus_client.client.waiter import MessageWaiter
 from ovos_bus_client.conf import load_message_bus_config, MessageBusClientConf, load_gui_message_bus_config
 from ovos_bus_client.message import (Message, CollectionMessage, GUIMessage,
@@ -296,7 +297,7 @@ TWIN_WITNESS_WINDOW_S = 5.0
 #:
 #: It is used for the topic ONLY. The payload is reshaped by the receiver's
 #: own translator.
-_WITNESS_TOPICS = NamespaceTranslator(modernize=True, emit_legacy=True)
+_WITNESS_TOPICS = BOTH_DIRECTIONS
 
 
 class TwinWitnessBook:

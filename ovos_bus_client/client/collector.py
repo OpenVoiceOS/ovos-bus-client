@@ -20,12 +20,12 @@ from ovos_spec_tools.messages import NamespaceTranslator
 
 # Both migration directions on: the counterpart is a property of the map,
 # not of the flags of one client.
-_MIGRATION = NamespaceTranslator(modernize=True, emit_legacy=True)
+BOTH_DIRECTIONS = NamespaceTranslator(modernize=True, emit_legacy=True)
 
 
 def namespace_counterpart(topic):
     """The other spelling of a migrated ``topic``, or None."""
-    counterparts = _MIGRATION.counterpart_topics(topic)
+    counterparts = BOTH_DIRECTIONS.counterpart_topics(topic)
     return counterparts[0] if counterparts else None
 
 
@@ -86,9 +86,6 @@ class MessageCollector:
         """Record the ``.response`` message of a handler."""
         with self.lock:
             if msg.data['query'] == self.collect_id:
-                if (self._counterpart and
-                        msg.data['handler'] in self.responses):
-                    return  # the same answer on the other spelling
                 self.queue.put(msg)
                 self.responses[msg.data['handler']] = msg
                 self.handlers[msg.data['handler']] = 0  # Reset timeout
