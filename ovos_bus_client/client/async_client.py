@@ -19,11 +19,6 @@ from ovos_utils import json_dumps
 from ovos_utils.log import LOG, log_deprecation
 
 try:
-    from pyee.asyncio import AsyncIOEventEmitter
-except ImportError:
-    from pyee import AsyncIOEventEmitter
-
-try:
     import websockets
     from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 except ImportError:
@@ -44,6 +39,7 @@ from ovos_bus_client.client.client import (_as_text,
                                            INTENT_COMPAT_TWIN_KEY,
                                            NAMESPACE_COMPAT_TWIN_KEY,
                                            twin_witness_book)
+from ovos_bus_client.client.error_guard import GuardedAsyncIOEmitter
 from ovos_bus_client.conf import load_message_bus_config, MessageBusClientConf
 from ovos_bus_client.message import Message, CollectionMessage, MalformedMessage
 from ovos_bus_client.session import (SessionManager, Session, DEFAULT_SESSION_ID,
@@ -211,7 +207,7 @@ class AsyncMessageBusClient:
 
         self.config = MessageBusClientConf(config.host, config.port,
                                            config.route, config.ssl)
-        self.emitter = AsyncIOEventEmitter()
+        self.emitter = GuardedAsyncIOEmitter()
         # pyee re-raises a handler error out of emit() when "error" has no listener
         self.emitter.on("error", self._log_handler_error)
         self._ws: Optional[websockets.WebSocketClientProtocol] = None
