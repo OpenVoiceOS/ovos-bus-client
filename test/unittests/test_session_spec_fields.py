@@ -535,7 +535,8 @@ class TestLegacyActiveSkillsNullTime(TestCase):
 class TestMalformedLegacyActiveSkills(TestCase):
     """A malformed legacy active_skills list is treated as omitted (§2)."""
 
-    MALFORMED = [[{"a": 1}, 5.0], [5, 1.0]]
+    MALFORMED = [[[{"a": 1}, 5.0]], [[5, 1.0]],
+                 5, True, False, "abc", {"a": 1}]
 
     def _check(self, load, legacy):
         data = {"session_id": "s", "lang": "pt-PT", "active_skills": legacy}
@@ -551,12 +552,12 @@ class TestMalformedLegacyActiveSkills(TestCase):
     def test_deserialize(self):
         for legacy in self.MALFORMED:
             with self.subTest(legacy=legacy):
-                self._check(Session.deserialize, [legacy])
+                self._check(Session.deserialize, legacy)
 
     def test_from_dict(self):
         for legacy in self.MALFORMED:
             with self.subTest(legacy=legacy):
-                self._check(Session.from_dict, [legacy])
+                self._check(Session.from_dict, legacy)
 
     def test_good_legacy_list_with_malformed_canonical_handlers(self):
         data = {"session_id": "s",

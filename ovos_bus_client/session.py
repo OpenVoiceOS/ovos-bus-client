@@ -1431,18 +1431,22 @@ class Session(_SpecSession):
 
         # the legacy aliases seed the canonical stores only when the
         # canonical keys are absent
-        active = Session._pairs_to_handler_objects(data.get("active_skills") or [])
-        states = data.get("utterance_states") or {}
-        if "active_handlers" in canonical_kwargs:
-            active = []
-        if active:
+        active = []
+        legacy = data.get("active_skills")
+        if legacy is not None and "active_handlers" not in canonical_kwargs:
             try:
-                _SpecSession(active_handlers=active)
+                if not isinstance(legacy, (list, tuple)):
+                    raise MalformedSession(
+                        f"expected an array, got {type(legacy).__name__}")
+                active = Session._pairs_to_handler_objects(legacy)
+                if active:
+                    _SpecSession(active_handlers=active)
             except MalformedSession as error:
                 LOG.warning(
                     "OVOS-SESSION-1 §2: `active_skills` is malformed (%s); "
                     "treating as omitted", error)
                 active = []
+        states = data.get("utterance_states") or {}
         if "response_mode" in canonical_kwargs:
             states = {}
 
