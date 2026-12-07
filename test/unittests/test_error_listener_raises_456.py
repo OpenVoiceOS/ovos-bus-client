@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -88,6 +89,44 @@ class TestAsyncErrorListenerRaises(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(logged), 2)
         self.assertEqual([e for e in logged if e is bad_exc], [bad_exc])
 
+    async def test_once_error_listener_runs_one_time(self):
+        calls = []
+        listener = lambda e: calls.append(e)
+        bus = _bus([_frame("t.x", 1), _frame("t.x", 2)])
+
+        def boom(m):
+            raise RuntimeError("handler")
+
+        bus.on("t.x", boom)
+        bus.once("error", listener)
+        await self._run(bus)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn(listener, bus.emitter.listeners("error"))
+
+    async def test_once_coroutine_listener_that_raises_is_logged_one_time(self):
+        calls = []
+        bad_exc = ValueError("bad listener")
+
+        async def bad(e):
+            calls.append(e)
+            raise bad_exc
+
+        bus = _bus([_frame("t.x", 1), _frame("t.x", 2), _frame("t.y", 3)])
+        got = []
+
+        def boom(m):
+            raise RuntimeError("handler")
+
+        bus.on("t.x", boom)
+        bus.on("t.y", lambda m: got.append(m.data["n"]))
+        bus.once("error", bad)
+        error, exception = await self._run(bus)
+        self.assertEqual(got, [3])
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn(bad, bus.emitter.listeners("error"))
+        logged = [c.kwargs["exc_info"] for c in error.call_args_list]
+        self.assertEqual([e for e in logged if e is bad_exc], [bad_exc])
+
     async def test_handler_error_without_faulty_listener_is_logged_once(self):
         bus = _bus([_frame("t.x", 1), _frame("t.y", 2)])
         got = []
@@ -104,21 +143,26 @@ class TestAsyncErrorListenerRaises(unittest.IsolatedAsyncioTestCase):
         self.assertIs(error.call_args.kwargs["exc_info"], exc)
 
 
+def _sync_bus():
+    with patch("ovos_bus_client.client.client.load_message_bus_config") as cfg:
+        cfg.return_value = MagicMock(host="localhost", port=8181, route="/core", ssl=False)
+        return MessageBusClient()
+
+
 class TestSyncErrorListenerRaises(unittest.TestCase):
 
     def test_error_listener_raises(self):
-        with patch("ovos_bus_client.client.client.load_message_bus_config") as cfg:
-            cfg.return_value = MagicMock(host="localhost", port=8181, route="/core", ssl=False)
-            bus = MessageBusClient()
+        bus = _sync_bus()
         exc = ZeroDivisionError("handler")
         bad_exc = ValueError("bad listener")
-        bad_calls, seen = [], []
+        bad_calls, seen, threads = [], [], []
 
         def boom():
             raise exc
 
         def bad(e):
             bad_calls.append(e)
+            threads.append(threading.current_thread())
             raise bad_exc
 
         bus.emitter.on("t.x", boom)
@@ -130,10 +174,26 @@ class TestSyncErrorListenerRaises(unittest.TestCase):
         self.assertEqual(bad_calls, [exc])
         self.assertEqual(seen, [exc])
         self.assertEqual([c.kwargs["exc_info"] for c in error.call_args_list], [bad_exc])
+        self.assertNotEqual(threads[0], threading.current_thread())
+
+    def test_once_error_listener_runs_one_time(self):
+        bus = _sync_bus()
+        called = threading.Event()
+        calls = []
+        exc = RuntimeError("handler")
+
+        def listener(e):
+            calls.append(e)
+            called.set()
+
+        bus.emitter.once("error", listener)
+        bus.emitter.emit("error", exc)
+        self.assertTrue(called.wait(5))
+        bus.emitter.shutdown(wait=True)
+        self.assertEqual(calls, [exc])
+        self.assertNotIn(listener, bus.emitter.listeners("error"))
 
     def test_error_without_listener_still_raises(self):
-        with patch("ovos_bus_client.client.client.load_message_bus_config") as cfg:
-            cfg.return_value = MagicMock(host="localhost", port=8181, route="/core", ssl=False)
-            bus = MessageBusClient()
+        bus = _sync_bus()
         with self.assertRaises(ZeroDivisionError):
             bus.emitter.emit("error", ZeroDivisionError("x"))

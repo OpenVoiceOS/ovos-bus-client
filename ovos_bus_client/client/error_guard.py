@@ -1,9 +1,10 @@
-"""Emitters whose ``error`` listeners cannot call themselves again.
+"""Emitters whose ``error`` listeners cannot raise.
 
 pyee sends the exception of a raising ``error`` listener to ``emit("error")``
 again, which calls every ``error`` listener again, without end. These emitters
-call each ``error`` listener in the order of registration, and log an
-exception that a listener raises one time.
+wrap each ``error`` listener when it is registered, so that an exception it
+raises is logged one time and goes no further. pyee keeps the dispatch, the
+threads, the order and the removal of ``once`` listeners.
 """
 import asyncio
 
@@ -23,22 +24,34 @@ def _log_listener_error(exc):
     LOG.error("error listener raised: %r", exc, exc_info=exc)
 
 
+async def _await_logged(coro):
+    try:
+        await coro
+    except Exception as exc:
+        _log_listener_error(exc)
+
+
+def _logging_listener(listener):
+    def guarded(*args, **kwargs):
+        try:
+            result = listener(*args, **kwargs)
+        except Exception as exc:
+            _log_listener_error(exc)
+            return None
+        # a coroutine function, or the once() wrapper of one, returns a coroutine
+        if asyncio.iscoroutine(result):
+            return _await_logged(result)
+        return result
+    return guarded
+
+
 class _ErrorGuard:
 
-    def _run_error_listener(self, listener, args, kwargs):
-        listener(*args, **kwargs)
-
-    def emit(self, event, *args, **kwargs):
-        # with no listener pyee raises the exception: keep that
-        listeners = self.listeners("error") if event == "error" else []
-        if not listeners:
-            return super().emit(event, *args, **kwargs)
-        for listener in listeners:
-            try:
-                self._run_error_listener(listener, args, kwargs)
-            except Exception as exc:
-                _log_listener_error(exc)
-        return True
+    # k is the function of the caller, v is what pyee stores and calls
+    def _add_event_handler(self, event, k, v):
+        if event == "error":
+            v = _logging_listener(v)
+        super()._add_event_handler(event, k, v)
 
 
 class GuardedExecutorEmitter(_ErrorGuard, ExecutorEventEmitter):
@@ -46,14 +59,4 @@ class GuardedExecutorEmitter(_ErrorGuard, ExecutorEventEmitter):
 
 
 class GuardedAsyncIOEmitter(_ErrorGuard, AsyncIOEventEmitter):
-
-    def _run_error_listener(self, listener, args, kwargs):
-        result = listener(*args, **kwargs)
-        if asyncio.iscoroutine(result):
-            task = asyncio.ensure_future(result)
-            task.add_done_callback(self._log_task_error)
-
-    @staticmethod
-    def _log_task_error(task):
-        if not task.cancelled() and task.exception() is not None:
-            _log_listener_error(task.exception())
+    pass
