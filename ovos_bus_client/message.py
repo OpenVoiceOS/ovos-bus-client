@@ -312,7 +312,8 @@ class GUIMessage(Message):
             if isinstance(value, (bytes, bytearray)):
                 value = value.decode("utf-8")
             obj = json.loads(value) if isinstance(value, str) else dict(value)
-        except (ValueError, TypeError) as e:
+        except (ValueError, TypeError, RecursionError) as e:
+            # RecursionError: nesting deeper than the JSON parser of this interpreter takes
             raise MalformedMessage(f"GUI message is not a JSON object: {e}") from e
         if not isinstance(obj, dict):
             raise MalformedMessage("GUI message is not a JSON object")

@@ -13,6 +13,8 @@ from ovos_bus_client.message import GUIMessage
 from ovos_spec_tools import MalformedMessage
 
 NOT_AN_OBJECT = ["nope", "", "[1, 2]", "7", "null", '"text"', b"\xff\xfe", 12, None]
+# deeper than the JSON parser of some interpreters takes
+DEEP = '{"type": "gui.deep", "d": ' + "[" * 10000 + "]" * 10000 + "}"
 
 
 class TestGUIMessageDeserialize(unittest.TestCase):
@@ -21,6 +23,13 @@ class TestGUIMessageDeserialize(unittest.TestCase):
             with self.subTest(frame=frame):
                 with self.assertRaises(MalformedMessage):
                     GUIMessage.deserialize(frame)
+
+    def test_deep_nesting_parses_or_is_malformed(self):
+        try:
+            msg = GUIMessage.deserialize(DEEP)
+        except MalformedMessage:
+            return
+        self.assertEqual(msg.msg_type, "gui.deep")
 
     def test_no_type_is_malformed(self):
         with self.assertRaises(MalformedMessage):
@@ -38,8 +47,8 @@ class TestGUIMessageDeserialize(unittest.TestCase):
 
 class TestGUIClientKeepsItsConnection(unittest.TestCase):
     def test_malformed_frame_is_discarded(self):
-        for frame in ("nope", "[1, 2]", "7", "null"):
-            with self.subTest(frame=frame):
+        for frame in ("nope", "[1, 2]", "7", "null", DEEP):
+            with self.subTest(frame=frame[:20]):
                 gui = GUIWebsocketClient(emitter=EventEmitter())
                 gui.client = MagicMock()
                 gui.connected_event.set()

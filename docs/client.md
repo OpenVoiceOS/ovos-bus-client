@@ -180,7 +180,9 @@ applications generally do not instantiate it directly.
 
 A frame that is not a JSON object with a `type` key is discarded with a
 warning, and the connection stays open. `GUIMessage.deserialize` raises
-`MalformedMessage` for such a frame.
+`MalformedMessage` for such a frame. A frame that the deprecated transport
+encryption refuses (see the next section) is not covered: its error comes
+before the parse.
 
 ## Deprecated transport-edge encryption
 
