@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.42a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.42a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.41a1...2.11.42a1)
+
+**Merged pull requests:**
+
+- fix: treat a malformed legacy utterance\_states as omitted [\#442](https://github.com/OpenVoiceOS/ovos-bus-client/pull/442) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.41a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.41a1) (2026-12-07)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.40a1...2.11.41a1)
@@ -361,10 +369,6 @@
 ## [2.11.3a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.3a1) (2026-09-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.2a2...2.11.3a1)
-
-**Merged pull requests:**
-
-- fix: carry session.location as {lat, lon, tz} per OVOS-SESSION-1 §3.5 [\#320](https://github.com/OpenVoiceOS/ovos-bus-client/pull/320) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.2a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.2a2) (2026-09-03)
 
