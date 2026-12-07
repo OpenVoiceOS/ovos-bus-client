@@ -44,6 +44,7 @@ from ovos_bus_client.client.client import (_as_text,
                                            INTENT_COMPAT_TWIN_KEY,
                                            NAMESPACE_COMPAT_TWIN_KEY,
                                            twin_witness_book)
+from ovos_bus_client.client.collector import namespace_counterpart
 from ovos_bus_client.conf import load_message_bus_config, MessageBusClientConf
 from ovos_bus_client.message import Message, CollectionMessage, MalformedMessage
 from ovos_bus_client.session import (SessionManager, Session, DEFAULT_SESSION_ID,
@@ -127,6 +128,8 @@ class AsyncMessageCollector:
         self._queue: asyncio.Queue = asyncio.Queue()
         self.message = message
         self.message.context["__collect_id__"] = self.collect_id
+        counterpart = namespace_counterpart(message.msg_type)
+        self._counterparts = [counterpart] if counterpart else []
 
     def _register_handler(self, msg: Message):
         handler_id = msg.data["handler"]
@@ -145,15 +148,19 @@ class AsyncMessageCollector:
                 self._queue.put_nowait(None)
                 self._all_collected.set()
 
+    def _spellings(self) -> List[str]:
+        """The topics a handler may answer on: the request's own, then its counterpart."""
+        return [self.message.msg_type, *self._counterparts]
+
     def _setup(self):
-        base = self.message.msg_type
-        self.bus.on(base + ".handling", self._register_handler)
-        self.bus.on(base + ".response", self._receive_response)
+        for topic in self._spellings():
+            self.bus.on(topic + ".handling", self._register_handler)
+            self.bus.on(topic + ".response", self._receive_response)
 
     def _teardown(self):
-        base = self.message.msg_type
-        self.bus.remove(base + ".handling", self._register_handler)
-        self.bus.remove(base + ".response", self._receive_response)
+        for topic in self._spellings():
+            self.bus.remove(topic + ".handling", self._register_handler)
+            self.bus.remove(topic + ".response", self._receive_response)
 
     async def collect(self) -> List[Message]:
         """Emit the query and wait for all registered handlers to respond."""

@@ -268,6 +268,8 @@ msg = await waiter.wait(timeout=5.0)
 
 Encapsulates the collect-responses logic. Usually accessed via `bus.collect_responses`.
 
+It listens for `.handling` and `.response` on the request topic and, for a migrated topic, on the other spelling of it. A handler on either spelling is collected, and one handler that answers on both spellings counts once.
+
 ```python
 from ovos_bus_client.client.async_client import AsyncMessageCollector
 
