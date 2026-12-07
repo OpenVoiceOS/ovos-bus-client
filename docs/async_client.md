@@ -133,6 +133,7 @@ bus.remove_all_listeners("my.event")
 ```
 
 Handlers may be plain functions or `async` coroutines — `AsyncIOEventEmitter` from `pyee` handles both.
+An exception that a handler raises goes to the `error` event of the emitter. A built-in listener logs it with its traceback, and the receive loop serves the next handler and the next frame. A listener that `bus.on("error", handler)` adds gets the exception too. `bus.remove_all_listeners("error")` removes the built-in listener.
 
 ---
 
