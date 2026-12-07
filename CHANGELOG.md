@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.41a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.41a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.40a1...2.11.41a1)
+
+**Merged pull requests:**
+
+- fix: a legacy active\_skills entry with no time gets the current time, not None [\#439](https://github.com/OpenVoiceOS/ovos-bus-client/pull/439) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.40a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.40a1) (2026-12-07)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.39a1...2.11.40a1)
@@ -342,10 +350,6 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.4a1...2.11.5a1)
 
-**Merged pull requests:**
-
-- fix: stop folding the default session on every observed bus message [\#317](https://github.com/OpenVoiceOS/ovos-bus-client/pull/317) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.4a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.4a1) (2026-09-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.3a1...2.11.4a1)
@@ -373,10 +377,6 @@
 ## [2.11.2a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.2a1) (2026-09-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.1a1...2.11.2a1)
-
-**Merged pull requests:**
-
-- fix: resolve session\_id per SESSION-1 without reaching into ovos-spec-tools internals [\#318](https://github.com/OpenVoiceOS/ovos-bus-client/pull/318) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.1a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.1a1) (2026-09-03)
 
