@@ -855,12 +855,17 @@ class MessageBusClient:
     def emit(self, message: Message):
         """Send a message on the websocket.
 
-        A client that owns a named session adds it to a message that has no
-        ``session`` in its context. A default-session client adds nothing
-        (OVOS-SESSION-2 §6.4, §6.5).
+        A message with no ``session`` in its context gets one from a client
+        that owns a named session (OVOS-SESSION-2 §6.4), and from a
+        default-session client in the process that owns the default store
+        (§3.2). Any other default-session client adds nothing (§6.5).
         """
-        if "session" not in message.context and self.session_id != DEFAULT_SESSION_ID:
-            message.context["session"] = self.session.serialize()
+        if "session" not in message.context:
+            if self.session_id != DEFAULT_SESSION_ID:
+                message.context["session"] = self.session.serialize()
+            elif SessionManager.owns_default_session:
+                message.context["session"] = \
+                    SessionManager.get_default_session().serialize()
 
         # a single logical emit puts exactly ONE message on the wire. The
         # namespace counterpart is bridged to listeners on the RECEIVE side

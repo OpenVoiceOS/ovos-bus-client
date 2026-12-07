@@ -1557,6 +1557,11 @@ class _BusSessionManagerMixin:
     ``reset_default_session``.
     """
     bus = None
+    #: True in the process that owns the default-session store, the
+    #: orchestrator (OVOS-SESSION-2 §2.3). That process sets it. A bus client
+    #: of the owner puts the stored default session on a Message that has
+    #: none (§3.2); a client of any other process adds nothing (§6.5).
+    owns_default_session = False
     #: Pre-spec mirror of ``sessions["default"]``: written, never read here.
     #: Removed in <_NEXT_MAJOR_VERSION>.
     default_session: Optional[Session] = None

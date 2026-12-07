@@ -1,8 +1,9 @@
 """OVOS-SESSION-2 §6.4, §6.5: what a client puts on the wire as ``context.session``.
 
-A default-session client adds no session to a Message that has none. A client
-that owns a named session adds its own. A Message that holds a ``session`` key
-is sent unchanged. The assertions read the parsed frame, not the Message.
+A default-session client adds no session to a Message that has none, except
+in the process that owns the default store (§3.2). A client that owns a named
+session adds its own. A Message that holds a ``session`` key is sent unchanged.
+The assertions read the parsed frame, not the Message.
 """
 import asyncio
 import json
@@ -46,9 +47,11 @@ CLIENTS = {"sync": lambda s, m: sync_frames(sync_client(s), m),
 class TestEmitSession(unittest.TestCase):
     def setUp(self):
         self._saved = dict(SessionManager.sessions)
+        SessionManager.owns_default_session = False
 
     def tearDown(self):
         SessionManager.sessions = self._saved
+        SessionManager.owns_default_session = False
 
     def test_default_client_adds_no_session(self):
         for name, frames in CLIENTS.items():
@@ -93,8 +96,33 @@ class TestEmitSession(unittest.TestCase):
             self.assertEqual(Session.from_message(Message("x")).session_id, "default")
         log.warning.assert_not_called()
 
+    def test_store_owner_adds_the_stored_default_session(self):
+        SessionManager.owns_default_session = True
+        SessionManager.get_default_session().lang = "pt-PT"
+        for name, frames in CLIENTS.items():
+            with self.subTest(client=name):
+                out = frames(None, Message("probe.topic"))
+                self.assertEqual(out[0]["context"]["session"]["session_id"], "default")
+                self.assertEqual(out[0]["context"]["session"]["lang"], "pt-PT")
+
+    def test_store_owner_keeps_a_session_the_message_holds(self):
+        SessionManager.owns_default_session = True
+        for name, frames in CLIENTS.items():
+            for carrier in ({}, dict(OTHER)):
+                with self.subTest(client=name, carrier=carrier):
+                    out = frames(None, Message("probe.topic",
+                                               context={"session": dict(carrier)}))
+                    self.assertEqual(out[0]["context"]["session"], carrier)
+
+    def test_store_owner_named_client_adds_its_own_session(self):
+        SessionManager.owns_default_session = True
+        for name, frames in CLIENTS.items():
+            with self.subTest(client=name):
+                out = frames(Session("abc"), Message("probe.topic"))
+                self.assertEqual(out[0]["context"]["session"]["session_id"], "abc")
+
     def test_store_change_does_not_reach_the_wire(self):
-        SessionManager.default_session.lang = "pt-PT"
+        SessionManager.get_default_session().lang = "pt-PT"
         for name, frames in CLIENTS.items():
             with self.subTest(client=name):
                 out = frames(None, Message("probe.topic"))
