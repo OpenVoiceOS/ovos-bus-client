@@ -305,14 +305,17 @@ class GUIMessage(Message):
         """Build a GUIMessage from JSON text, UTF-8 bytes or a mapping.
 
         Raises:
-            MalformedMessage: the input has no top-level ``type`` key.
+            MalformedMessage: the input is not a JSON object, or it has no
+                top-level ``type`` key.
         """
-        if isinstance(value, (bytes, bytearray)):
-            value = value.decode("utf-8")
-        if isinstance(value, str):
-            obj = json.loads(value)
-        else:
-            obj = dict(value)
+        try:
+            if isinstance(value, (bytes, bytearray)):
+                value = value.decode("utf-8")
+            obj = json.loads(value) if isinstance(value, str) else dict(value)
+        except (ValueError, TypeError) as e:
+            raise MalformedMessage(f"GUI message is not a JSON object: {e}") from e
+        if not isinstance(obj, dict):
+            raise MalformedMessage("GUI message is not a JSON object")
         msg_type = obj.pop("type", None)
         if msg_type is None:
             raise MalformedMessage("GUIMessage requires a 'type' key (§2.1)")
