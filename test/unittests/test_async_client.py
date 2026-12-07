@@ -79,12 +79,12 @@ class TestAsyncMessageBusClientEmit(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parsed["type"], "test.event")
         self.assertEqual(parsed["data"]["key"], "value")
 
-    async def test_emit_injects_session(self):
+    async def test_emit_adds_no_session_for_default_client(self):
         bus = _make_bus()
         msg = Message("test.session.inject")
-        self.assertNotIn("session", msg.context)
         await bus.emit(msg)
-        self.assertIn("session", msg.context)
+        self.assertNotIn("session", msg.context)
+        self.assertNotIn("session", json.loads(bus._ws.send.call_args[0][0])["context"])
 
     async def test_emit_does_not_override_existing_session(self):
         bus = _make_bus()
