@@ -41,7 +41,8 @@ class TestMalformedFrame(unittest.IsolatedAsyncioTestCase):
         events = []
         bus.on("test.ok", lambda m: events.append(("ok", m.data)))
         bus.on("close", lambda *a: events.append(("close", bus._connected.is_set())))
-        with patch("ovos_bus_client.client.async_client.LOG") as log:
+        with patch("ovos_bus_client.client.async_client.LOG") as log, \
+                patch("ovos_bus_client.client.client.LOG", log):
             await bus._recv_loop()
         return events, [c.args[0] % c.args[1:] for c in log.warning.call_args_list]
 
@@ -61,3 +62,14 @@ class TestMalformedFrame(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, [("ok", {"n": 1}), ("ok", {"n": 3}), ("close", False)])
         self.assertEqual(len(warnings), 1)
         self.assertIn("malformed session", warnings[0])
+
+    async def test_invalid_utf8_bytes_frame_is_dropped(self):
+        events, warnings = await self._run([b"\xff\xfe", _frame({"n": 1})])
+        self.assertEqual(events, [("ok", {"n": 1}), ("close", False)])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("UTF-8", warnings[0])
+
+    async def test_utf8_bytes_frame_is_delivered(self):
+        events, warnings = await self._run([_frame({"n": "é"}).encode("utf-8")])
+        self.assertEqual(events, [("ok", {"n": "é"}), ("close", False)])
+        self.assertEqual(warnings, [])

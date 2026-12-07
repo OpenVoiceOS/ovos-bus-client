@@ -36,7 +36,8 @@ from ovos_spec_tools.intent_topics import (canonical_intent_topic,
                                            is_intent_topic)
 from ovos_spec_tools.messages import NamespaceTranslator
 
-from ovos_bus_client.client.client import (_bus_flag,
+from ovos_bus_client.client.client import (_as_text,
+                                           _bus_flag,
                                            _compute_legacy_intent_twin,
                                            _compute_legacy_namespace_twin,
                                            _verbatim_copy,
@@ -316,6 +317,9 @@ class AsyncMessageBusClient:
             self.emitter.emit("close")
 
     async def _on_message(self, raw: str):
+        raw = _as_text(raw)
+        if raw is None:
+            return
         try:
             parsed = Message.deserialize(raw)
         except MalformedMessage as e:
