@@ -1,3 +1,4 @@
+import copy
 import enum
 import time
 from datetime import datetime, timedelta
@@ -1021,6 +1022,8 @@ class Session(_SpecSession):
         self.time_format = time_format or config.get("time_format", "full")
         self.is_recording = is_recording
         self.is_speaking = is_speaking
+        # unknown top-level carrier keys, propagated as they came (§2.4)
+        self._carrier_extras: Dict[str, Any] = {}
         self.touch_time = int(time.time())
         self.expiration_seconds = expiration_seconds or \
                                   config.get('session', {}).get("ttl", -1)
@@ -1379,6 +1382,8 @@ class Session(_SpecSession):
             data["location"] = location
         else:
             data.pop("location", None)
+        for key, value in self._carrier_extras.items():
+            data.setdefault(key, copy.deepcopy(value))
         return data
 
     def update_history(self, message: Message = None):
@@ -1485,7 +1490,11 @@ class Session(_SpecSession):
         is_recording = data.get("is_recording", False)
         is_speaking = data.get("is_speaking", False)
 
-        return Session(uid,
+        # the keys read above are not unknown to this class; a null is omitted (§2)
+        read_here = {"active_skills", "utterance_states", "context",
+                     "system_unit", "date_format", "time_format",
+                     "is_recording", "is_speaking"}
+        sess = Session(uid,
                        active_skills=active,
                        utterance_states=states,
                        lang=lang,
@@ -1501,6 +1510,12 @@ class Session(_SpecSession):
                        blacklisted_intents=blacklisted_intents,
                        blacklisted_skills=blacklisted_skills,
                        **canonical_kwargs)
+        sess._carrier_extras = {key: copy.deepcopy(value)
+                                for key, value in data.items()
+                                if key not in SESSION1_REGISTERED_FIELDS
+                                and key not in read_here
+                                and value is not None}
+        return sess
 
     @staticmethod
     def from_message(message: Message = None):
