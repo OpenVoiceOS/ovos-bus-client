@@ -1446,9 +1446,20 @@ class Session(_SpecSession):
                     "OVOS-SESSION-1 §2: `active_skills` is malformed (%s); "
                     "treating as omitted", error)
                 active = []
-        states = data.get("utterance_states") or {}
-        if "response_mode" in canonical_kwargs:
-            states = {}
+        states = {}
+        legacy = data.get("utterance_states")
+        if legacy is not None and "response_mode" not in canonical_kwargs:
+            try:
+                if not isinstance(legacy, dict):
+                    raise MalformedSession(
+                        f"expected an object, got {type(legacy).__name__}")
+                if not all(isinstance(key, str) for key in legacy):
+                    raise MalformedSession("skill ids must be strings")
+                states = legacy
+            except MalformedSession as error:
+                LOG.warning(
+                    "OVOS-SESSION-1 §2: `utterance_states` is malformed (%s); "
+                    "treating as omitted", error)
 
         # A legacy producer sends a ``context`` frame stack. The constructor
         # folds it into ``intent_context`` when that is absent.

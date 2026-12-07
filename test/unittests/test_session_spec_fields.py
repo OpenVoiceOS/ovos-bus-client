@@ -316,6 +316,74 @@ class TestActiveSkillsBackCompat(TestCase):
         self.assertEqual(s.response_mode["skill_id"], "skill.a")
 
 
+class TestLegacyUtteranceStatesMalformed(TestCase):
+    """A malformed legacy utterance_states is treated as omitted (§2)."""
+
+    def _deserialize(self, data):
+        with patch("ovos_bus_client.session.LOG.warning") as warn:
+            session = Session.deserialize(data)
+        named = [c for c in warn.call_args_list
+                 if "utterance_states" in c.args[0]]
+        return session, named
+
+    def test_malformed_values_are_treated_as_omitted(self):
+        for value, type_name in (("x", "str"), ([1, 2], "list"), (5, "int"),
+                                 (True, "bool"), ("", "str"), ([], "list"),
+                                 (0, "int"), (False, "bool"),
+                                 ({5: "response"}, None)):
+            with self.subTest(value=value):
+                data = {"session_id": "sid", "lang": "pt-PT",
+                        "active_skills": [["skill.a", 1.0]],
+                        "utterance_states": value}
+                session, named = self._deserialize(data)
+                self.assertIsNone(session.response_mode)
+                self.assertEqual(session.session_id, "sid")
+                self.assertEqual(session.lang, "pt-PT")
+                self.assertEqual(
+                    [h["skill_id"] for h in session.active_handlers],
+                    ["skill.a"])
+                self.assertEqual(len(named), 1)
+                if type_name:
+                    self.assertIn(f"expected an object, got {type_name}",
+                                  named[0].args[1].args[0])
+
+    def test_one_bad_key_drops_the_whole_field(self):
+        session, named = self._deserialize(
+            {"session_id": "sid",
+             "utterance_states": {"a": "response", 5: "response"}})
+        self.assertIsNone(session.response_mode)
+        self.assertEqual(len(named), 1)
+
+    def test_valid_response_state_is_kept(self):
+        before = time.time()
+        session, named = self._deserialize(
+            {"session_id": "sid", "utterance_states": {"a": "response"}})
+        self.assertEqual(session.response_mode["skill_id"], "a")
+        self.assertGreater(session.response_mode["expires_at"], before)
+        self.assertEqual(named, [])
+
+    def test_intent_state_and_empty_states_are_valid(self):
+        for value in ({"a": "intent"}, {}, None):
+            with self.subTest(value=value):
+                session, named = self._deserialize(
+                    {"session_id": "sid", "utterance_states": value})
+                self.assertIsNone(session.response_mode)
+                self.assertEqual(named, [])
+
+    def test_absent_field_logs_nothing(self):
+        session, named = self._deserialize({"session_id": "sid"})
+        self.assertIsNone(session.response_mode)
+        self.assertEqual(named, [])
+
+    def test_canonical_response_mode_wins_without_reading_legacy(self):
+        canonical = {"skill_id": "canon", "expires_at": time.time() + 60}
+        session, named = self._deserialize(
+            {"session_id": "sid", "response_mode": canonical,
+             "utterance_states": "x"})
+        self.assertEqual(session.response_mode["skill_id"], "canon")
+        self.assertEqual(named, [])
+
+
 class TestInheritedCanonicalScalarFields(TestCase):
     """persona_id (OVOS-PERSONA-1) and fallback_handlers (OVOS-FALLBACK-1 §4)
     are inherited canonical fields: the subclass forwards them to
