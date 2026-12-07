@@ -1424,7 +1424,7 @@ class Session(_SpecSession):
                             for name in SESSION1_REGISTERED_FIELDS
                             if (value := getattr(_canon, name))}
         # these are explicit __init__ params, so they leave the canonical bag
-        uid = canonical_kwargs.pop("session_id", None)
+        uid = canonical_kwargs.pop("session_id", None) or DEFAULT_SESSION_ID
         lang = canonical_kwargs.pop("lang", None)
         site_id = canonical_kwargs.pop("site_id", None)
         pipeline = canonical_kwargs.pop("pipeline", [])
@@ -1872,7 +1872,7 @@ class _BusSessionManagerMixin:
             except MalformedSession as e:
                 LOG.warning(f"ignoring malformed ovos.session.sync payload: {e}")
                 inbound = None
-            if inbound and inbound.session_id in (None, "", DEFAULT_SESSION_ID):
+            if inbound and inbound.session_id == DEFAULT_SESSION_ID:
                 cls._merge_into_default(parse_session_payload(raw))
                 LOG.debug("merged ovos.session.sync default-session payload")
                 return
