@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.48a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.48a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.47a1...2.11.48a1)
+
+**Merged pull requests:**
+
+- fix: a default-session client puts no session on the wire [\#459](https://github.com/OpenVoiceOS/ovos-bus-client/pull/459) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.47a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.47a1) (2026-12-07)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.46a1...2.11.47a1)
@@ -373,10 +381,6 @@
 ## [2.11.8a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.8a1) (2026-09-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.7a1...2.11.8a1)
-
-**Merged pull requests:**
-
-- fix: location\_preferences setter, session/message readability cleanup [\#331](https://github.com/OpenVoiceOS/ovos-bus-client/pull/331) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.7a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.7a1) (2026-09-04)
 
