@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.49a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.49a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.48a1...2.11.49a1)
+
+**Merged pull requests:**
+
+- fix: an error listener that raises does not recurse or end the receive loop [\#461](https://github.com/OpenVoiceOS/ovos-bus-client/pull/461) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.48a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.48a1) (2026-12-07)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.47a1...2.11.48a1)
@@ -374,10 +382,6 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.8a1...2.11.9a1)
 
-**Merged pull requests:**
-
-- fix: retire ovos.session.update\_default / ovos.session.sync push topics [\#333](https://github.com/OpenVoiceOS/ovos-bus-client/pull/333) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.8a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.8a1) (2026-09-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.7a1...2.11.8a1)
@@ -444,15 +448,15 @@
 
 ## [2.8.6a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a2) (2026-08-31)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a2...2.8.6a2)
-
-## [2.8.5a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.5a2) (2026-08-31)
-
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a1...2.8.5a2)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a1...2.8.6a2)
 
 ## [2.8.6a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a1) (2026-08-31)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a1...2.8.6a1)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a2...2.8.6a1)
+
+## [2.8.5a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.5a2) (2026-08-31)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a1...2.8.5a2)
 
 ## [2.8.5a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.5a1) (2026-08-31)
 
