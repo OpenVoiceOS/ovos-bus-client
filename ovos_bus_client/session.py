@@ -1448,7 +1448,7 @@ class Session(_SpecSession):
                 active = []
         states = {}
         legacy = data.get("utterance_states")
-        if legacy is not None and "response_mode" not in canonical_kwargs:
+        if legacy is not None and data.get("response_mode") is None:
             try:
                 if not isinstance(legacy, dict):
                     raise MalformedSession(

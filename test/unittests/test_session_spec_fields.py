@@ -383,6 +383,51 @@ class TestLegacyUtteranceStatesMalformed(TestCase):
         self.assertEqual(session.response_mode["skill_id"], "canon")
         self.assertEqual(named, [])
 
+    def _assert_no_open_window(self, session):
+        mode = session.response_mode
+        self.assertFalse(isinstance(mode, dict) and mode.get("skill_id") == "a"
+                         and isinstance(mode.get("expires_at"), (int, float))
+                         and not isinstance(mode.get("expires_at"), bool),
+                         mode)
+
+    def test_malformed_canonical_response_mode_hides_legacy_alias(self):
+        soon = time.time() + 60
+        for value in ({"skill_id": "a", "expires_at": "soon"},
+                      {"skill_id": "a", "expires_at": [1]},
+                      {"skill_id": "a", "expires_at": {"t": 1}},
+                      {"skill_id": "a", "expires_at": None},
+                      {"skill_id": 5, "expires_at": soon}, "x"):
+            with self.subTest(value=value):
+                session, named = self._deserialize(
+                    {"session_id": "s", "response_mode": value,
+                     "utterance_states": {"a": "response"}})
+                self._assert_no_open_window(session)
+                self.assertEqual(named, [])
+
+    def test_malformed_response_mode_round_trip_has_no_open_window(self):
+        s = Session("s")
+        s.response_mode = {"skill_id": "a", "expires_at": "soon"}
+        self._assert_no_open_window(Session.deserialize(s.serialize()))
+
+    def test_null_canonical_response_mode_reads_legacy_alias(self):
+        before = time.time()
+        session, named = self._deserialize(
+            {"session_id": "s", "response_mode": None,
+             "utterance_states": {"a": "response"}})
+        self.assertEqual(session.response_mode["skill_id"], "a")
+        self.assertGreater(session.response_mode["expires_at"], before)
+        self.assertEqual(named, [])
+
+    def test_valid_canonical_response_mode_keeps_its_expiry(self):
+        expires = time.time() + 60
+        session, named = self._deserialize(
+            {"session_id": "s",
+             "response_mode": {"skill_id": "canon", "expires_at": expires},
+             "utterance_states": {"a": "response"}})
+        self.assertEqual(session.response_mode,
+                         {"skill_id": "canon", "expires_at": expires})
+        self.assertEqual(named, [])
+
 
 class TestInheritedCanonicalScalarFields(TestCase):
     """persona_id (OVOS-PERSONA-1) and fallback_handlers (OVOS-FALLBACK-1 §4)
