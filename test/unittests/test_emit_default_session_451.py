@@ -22,6 +22,7 @@ def sync_frames(client, message):
     client.client = MagicMock()
     client.connected_event.set()
     client.emit(message)
+    client.flush()  # the async sender writes from its own thread
     return [json.loads(c[0][0]) for c in client.client.send.call_args_list]
 
 
