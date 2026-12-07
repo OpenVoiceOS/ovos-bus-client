@@ -1,9 +1,11 @@
 """An error listener that raises does not recurse and does not end the receive loop."""
 
 import asyncio
+import gc
 import json
 import threading
 import unittest
+import warnings
 from unittest.mock import MagicMock, patch
 
 from ovos_utils.log import LOG
@@ -127,6 +129,37 @@ class TestAsyncErrorListenerRaises(unittest.IsolatedAsyncioTestCase):
         logged = [c.kwargs["exc_info"] for c in error.call_args_list]
         self.assertEqual([e for e in logged if e is bad_exc], [bad_exc])
 
+    async def _awaitable_listener_scenario(self, make_awaitable):
+        bus = _bus([])
+        exc = RuntimeError("handler")
+        bad_exc = ValueError("bad listener")
+        calls = []
+        bus.on("error", calls.append)
+        bus.on("error", lambda e: make_awaitable(bad_exc))
+        with patch.object(LOG, "error") as error:
+            bus.emitter.emit("error", exc)
+            for _ in range(20):
+                await asyncio.sleep(0)
+        self.assertEqual(calls, [exc])
+        logged = [c.kwargs["exc_info"] for c in error.call_args_list]
+        self.assertEqual([e for e in logged if e is bad_exc], [bad_exc])
+        self.assertEqual(len(logged), 2)
+
+    async def test_listener_returns_failing_future(self):
+        def make(exc):
+            fut = asyncio.get_running_loop().create_future()
+            fut.set_exception(exc)
+            return fut
+
+        await self._awaitable_listener_scenario(make)
+
+    async def test_listener_returns_failing_task(self):
+        async def fail(exc):
+            raise exc
+
+        await self._awaitable_listener_scenario(
+            lambda exc: asyncio.ensure_future(fail(exc)))
+
     async def test_handler_error_without_faulty_listener_is_logged_once(self):
         bus = _bus([_frame("t.x", 1), _frame("t.y", 2)])
         got = []
@@ -192,6 +225,24 @@ class TestSyncErrorListenerRaises(unittest.TestCase):
         bus.emitter.shutdown(wait=True)
         self.assertEqual(calls, [exc])
         self.assertNotIn(listener, bus.emitter.listeners("error"))
+
+    def test_coroutine_listener_adds_no_warning(self):
+        bus = _sync_bus()
+        called = threading.Event()
+
+        async def listener(e):
+            called.set()
+
+        bus.emitter.on("error", listener)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            bus.emitter.emit("error", RuntimeError("handler"))
+            bus.emitter.shutdown(wait=True)
+            gc.collect()
+        never_awaited = [str(w.message) for w in caught
+                         if issubclass(w.category, RuntimeWarning)]
+        self.assertEqual(len(never_awaited), 1)
+        self.assertIn("listener", never_awaited[0])
 
     def test_error_without_listener_still_raises(self):
         bus = _sync_bus()
