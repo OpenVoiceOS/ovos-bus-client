@@ -24,7 +24,8 @@ from websocket import (WebSocketApp,
                        WebSocketConnectionClosedException,
                        WebSocketTimeoutException)
 
-from ovos_bus_client.client.collector import MessageCollector
+from ovos_bus_client.client.collector import (MessageCollector, BOTH_DIRECTIONS,
+                                              namespace_counterpart)
 from ovos_bus_client.client.waiter import MessageWaiter
 from ovos_bus_client.conf import load_message_bus_config, MessageBusClientConf, load_gui_message_bus_config
 from ovos_bus_client.message import (Message, CollectionMessage, GUIMessage,
@@ -296,7 +297,7 @@ TWIN_WITNESS_WINDOW_S = 5.0
 #:
 #: It is used for the topic ONLY. The payload is reshaped by the receiver's
 #: own translator.
-_WITNESS_TOPICS = NamespaceTranslator(modernize=True, emit_legacy=True)
+_WITNESS_TOPICS = BOTH_DIRECTIONS
 
 
 class TwinWitnessBook:
@@ -1071,19 +1072,25 @@ class MessageBusClient:
         """
 
         with self._registry_lock:
-            def wrapper(msg):
-                collect_id = msg.context['__collect_id__']
-                handler_id = str(uuid4())
-                acknowledge = msg.reply(msg.msg_type + '.handling',
-                                        data={'query': collect_id,
-                                              'handler': handler_id,
-                                              'timeout': timeout})
-                self.emit(acknowledge)
-                func(CollectionMessage.from_message(msg, handler_id, collect_id))
-
             # a repeat registration replaces the collector, as on() does
             if (event_name, func) in self.wrapped_funcs:
                 self.remove(event_name, func)
+
+            # One wrapper serves both spellings of a migrated topic, so the
+            # per-handler mirror guard of on() runs the collector once.
+            counterpart = namespace_counterpart(event_name)
+            wrapper = self.wrapped_funcs.get((counterpart, func))
+            if wrapper is None:
+                def wrapper(msg):
+                    collect_id = msg.context['__collect_id__']
+                    handler_id = str(uuid4())
+                    acknowledge = msg.reply(msg.msg_type + '.handling',
+                                            data={'query': collect_id,
+                                                  'handler': handler_id,
+                                                  'timeout': wrapper.timeout})
+                    self.emit(acknowledge)
+                    func(CollectionMessage.from_message(msg, handler_id, collect_id))
+            wrapper.timeout = timeout
             self.wrapped_funcs[(event_name, func)] = wrapper
             self.on(event_name, wrapper)
 
@@ -1291,8 +1298,8 @@ class MessageBusClient:
                 if not regs:
                     self._dedup_registrations.pop(target, None)
                     self._handler_guards.pop(target, None)
-                    if target is not func:
-                        self.wrapped_funcs.pop((event_name, func), None)
+                if target is not func:
+                    self.wrapped_funcs.pop((event_name, func), None)
                 self._release_intent_pair_guard(event_name)
             elif (event_name, func) in self.wrapped_funcs and not regs:
                 self._remove_wrapped(event_name, func)

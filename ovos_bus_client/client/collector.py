@@ -16,6 +16,18 @@ from threading import Lock, Event
 from uuid import uuid4
 import time
 
+from ovos_spec_tools.messages import NamespaceTranslator
+
+# Both migration directions on: the counterpart is a property of the map,
+# not of the flags of one client.
+BOTH_DIRECTIONS = NamespaceTranslator(modernize=True, emit_legacy=True)
+
+
+def namespace_counterpart(topic):
+    """The other spelling of a migrated ``topic``, or None."""
+    counterparts = BOTH_DIRECTIONS.counterpart_topics(topic)
+    return counterparts[0] if counterparts else None
+
 
 class MessageCollector:
     """Send a message and collect the responses of every handler.
@@ -44,6 +56,8 @@ class MessageCollector:
 
         self.on_response_callback = None
         self.queue = Queue()
+        # a handler on the other spelling of a migrated topic answers there
+        self._counterpart = namespace_counterpart(message.msg_type)
 
     def __iter__(self):
         return self
@@ -82,11 +96,17 @@ class MessageCollector:
         if self.on_response_callback:
             self.on_response_callback(msg)
 
+    def _spellings(self):
+        """The topics a handler may answer on: the request's own, then its counterpart."""
+        if self._counterpart:
+            return [self.message.msg_type, self._counterpart]
+        return [self.message.msg_type]
+
     def start(self):
         """Send the request and wait ``min_timeout`` for handlers to register."""
-        base_msg_type = self.message.msg_type
-        self.bus.on(base_msg_type + '.handling', self._register_handler)
-        self.bus.on(base_msg_type + '.response', self._receive_response)
+        for msg_type in self._spellings():
+            self.bus.on(msg_type + '.handling', self._register_handler)
+            self.bus.on(msg_type + '.response', self._receive_response)
         self.bus.emit(self.message)
         self.start_time = time.monotonic()
 
@@ -131,7 +151,7 @@ class MessageCollector:
 
     def shutdown(self):
         """Remove the listeners and the response callback."""
-        base_msg_type = self.message.msg_type
-        self.bus.remove(base_msg_type + '.handling', self._register_handler)
-        self.bus.remove(base_msg_type + '.response', self._receive_response)
+        for msg_type in self._spellings():
+            self.bus.remove(msg_type + '.handling', self._register_handler)
+            self.bus.remove(msg_type + '.response', self._receive_response)
         self.on_response_callback = None
