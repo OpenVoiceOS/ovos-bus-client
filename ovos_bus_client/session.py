@@ -1243,10 +1243,10 @@ class Session(_SpecSession):
         """Translate the legacy active_skills shapes into spec handler objects.
 
         A `[skill_id, activated_at]` pair becomes a `{skill_id, activated_at}`
-        object. A bare `skill_id` string or a `[skill_id]` pair becomes a
-        `{skill_id}` object with no `activated_at`: the parent gives it the
-        current time (CONVERSE-1 §2.1). Any other entry is passed as it is,
-        for the parent to validate.
+        object. A bare `skill_id` string, a `[skill_id]` pair or a
+        `[skill_id, None]` pair becomes a `{skill_id}` object with no
+        `activated_at`: the parent gives it the current time (CONVERSE-1
+        §2.1). Any other entry is passed as it is, for the parent to validate.
         """
         out: List[Dict[str, Any]] = []
         for entry in value or []:
@@ -1256,7 +1256,7 @@ class Session(_SpecSession):
                 out.append({"skill_id": entry})
             elif isinstance(entry, (list, tuple)) and entry:
                 handler = {"skill_id": entry[0]}
-                if len(entry) > 1:
+                if len(entry) > 1 and entry[1] is not None:
                     handler["activated_at"] = entry[1]
                 out.append(handler)
             else:
@@ -1434,6 +1434,13 @@ class Session(_SpecSession):
         active = Session._pairs_to_handler_objects(data.get("active_skills") or [])
         states = data.get("utterance_states") or {}
         if "active_handlers" in canonical_kwargs:
+            active = []
+        try:
+            _SpecSession(active_handlers=active)
+        except MalformedSession as error:
+            LOG.warning(
+                "OVOS-SESSION-1 §2: `active_skills` is malformed (%s); "
+                "treating as omitted", error)
             active = []
         if "response_mode" in canonical_kwargs:
             states = {}
