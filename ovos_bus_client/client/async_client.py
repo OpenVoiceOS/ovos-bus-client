@@ -419,15 +419,14 @@ class AsyncMessageBusClient:
         twins as :meth:`MessageBusClient.emit` — see
         ``ovos_bus_client.client.client`` for what/why.
 
+        A client that owns a named session adds it to a message that has no
+        ``session`` in its context. A default-session client adds nothing.
+
         Arguments:
             message: Message to send
         """
-        if "session" not in message.context:
-            # see MessageBusClient._own_session
-            sess = (SessionManager.get_default_session()
-                    if self.session_id == DEFAULT_SESSION_ID
-                    else self.session or Session(self.session_id))
-            message.context["session"] = sess.serialize()
+        if "session" not in message.context and self.session_id != DEFAULT_SESSION_ID:
+            message.context["session"] = self.session.serialize()
 
         try:
             await asyncio.wait_for(self._wait_connected(), 10)
