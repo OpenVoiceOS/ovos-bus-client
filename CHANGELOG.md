@@ -1,12 +1,19 @@
 # Changelog
 
+## [2.11.44a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.44a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.43a1...2.11.44a1)
+
+**Merged pull requests:**
+
+- fix: Session.serialize keeps the unknown keys of its carrier [\#447](https://github.com/OpenVoiceOS/ovos-bus-client/pull/447) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.43a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.43a1) (2026-12-07)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.42a1...2.11.43a1)
 
 **Merged pull requests:**
 
-- fix: Session.serialize keeps the unknown keys of its carrier [\#447](https://github.com/OpenVoiceOS/ovos-bus-client/pull/447) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 - fix: a collector on a migrated topic runs one time and its response reaches the requester [\#444](https://github.com/OpenVoiceOS/ovos-bus-client/pull/444) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [2.11.42a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.42a1) (2026-12-07)
@@ -370,10 +377,6 @@
 ## [2.11.4a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.4a1) (2026-09-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.3a1...2.11.4a1)
-
-**Merged pull requests:**
-
-- fix: use spec-tools session resolver and stamp bound sessions on Collection/GUI derivations [\#324](https://github.com/OpenVoiceOS/ovos-bus-client/pull/324) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.3a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.3a1) (2026-09-03)
 
