@@ -1490,7 +1490,7 @@ class Session(_SpecSession):
         is_recording = data.get("is_recording", False)
         is_speaking = data.get("is_speaking", False)
 
-        # the keys read above are not unknown to this class
+        # the keys read above are not unknown to this class; a null is omitted (§2)
         read_here = {"active_skills", "utterance_states", "context",
                      "system_unit", "date_format", "time_format",
                      "is_recording", "is_speaking"}
@@ -1513,7 +1513,8 @@ class Session(_SpecSession):
         sess._carrier_extras = {key: copy.deepcopy(value)
                                 for key, value in data.items()
                                 if key not in SESSION1_REGISTERED_FIELDS
-                                and key not in read_here}
+                                and key not in read_here
+                                and value is not None}
         return sess
 
     @staticmethod

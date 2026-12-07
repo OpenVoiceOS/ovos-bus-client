@@ -24,12 +24,34 @@ class TestUnknownKeys(unittest.TestCase):
         self.assertEqual(SessionManager._wire_dict(sess)["zzz_unknown"], {"a": 1})
 
     def test_values_carried_as_they_are(self):
-        for value in (None, [1, "a"], 0, "", {"n": {"m": [1]}}):
+        for value in ([1, "a"], 0, "", {"n": {"m": [1]}}):
             carrier = {"session_id": "u2", "zzz_unknown": value}
-            out = Session.deserialize(carrier).serialize()
-            self.assertIn("zzz_unknown", out)
-            self.assertEqual(out["zzz_unknown"], value)
-            self.assertIs(type(out["zzz_unknown"]), type(value))
+            outs = (Session.deserialize(carrier).serialize(),
+                    SessionManager.get(msg(carrier)).serialize())
+            for out in outs:
+                self.assertEqual(out["zzz_unknown"], value)
+                self.assertIs(type(out["zzz_unknown"]), type(value))
+
+    def test_null_is_omitted_on_both_paths(self):
+        carrier = {"session_id": "u2n", "zzz_unknown": None}
+        self.assertNotIn("zzz_unknown", Session.deserialize(carrier).serialize())
+        self.assertNotIn("zzz_unknown",
+                         SessionManager.get(msg(carrier)).serialize())
+
+    def test_manager_path_flag_change_wins(self):
+        carrier = {"session_id": "u8", "is_speaking": True,
+                   "zzz_unknown": {"a": 1}}
+        sess = SessionManager.get(msg(carrier))
+        sess.is_speaking = False
+        for out in (sess.serialize(), SessionManager._wire_dict(sess)):
+            self.assertIs(out["is_speaking"], False)
+            self.assertEqual(out["zzz_unknown"], {"a": 1})
+
+    def test_manager_path_outputs_are_isolated(self):
+        sess = SessionManager.get(msg({"session_id": "u10",
+                                       "zzz_unknown": {"a": [1]}}))
+        sess.serialize()["zzz_unknown"]["a"].append(2)
+        self.assertEqual(sess.serialize()["zzz_unknown"], {"a": [1]})
 
     def test_two_unknown_keys_and_registered_fields(self):
         carrier = {"session_id": "u3", "lang": "pt-PT", "site_id": "kitchen",
