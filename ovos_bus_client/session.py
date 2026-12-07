@@ -1435,13 +1435,14 @@ class Session(_SpecSession):
         states = data.get("utterance_states") or {}
         if "active_handlers" in canonical_kwargs:
             active = []
-        try:
-            _SpecSession(active_handlers=active)
-        except MalformedSession as error:
-            LOG.warning(
-                "OVOS-SESSION-1 §2: `active_skills` is malformed (%s); "
-                "treating as omitted", error)
-            active = []
+        if active:
+            try:
+                _SpecSession(active_handlers=active)
+            except MalformedSession as error:
+                LOG.warning(
+                    "OVOS-SESSION-1 §2: `active_skills` is malformed (%s); "
+                    "treating as omitted", error)
+                active = []
         if "response_mode" in canonical_kwargs:
             states = {}
 
