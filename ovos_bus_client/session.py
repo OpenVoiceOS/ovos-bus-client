@@ -1242,20 +1242,23 @@ class Session(_SpecSession):
     def _pairs_to_handler_objects(value) -> List[Dict[str, Any]]:
         """Translate the legacy active_skills shapes into spec handler objects.
 
-        A `[skill_id, activated_at]` pair or a bare `skill_id` string becomes
-        a `{skill_id, activated_at}` object. Any other entry is passed as it
-        is, for the parent to validate.
+        A `[skill_id, activated_at]` pair becomes a `{skill_id, activated_at}`
+        object. A bare `skill_id` string or a `[skill_id]` pair becomes a
+        `{skill_id}` object with no `activated_at`: the parent gives it the
+        current time (CONVERSE-1 §2.1). Any other entry is passed as it is,
+        for the parent to validate.
         """
         out: List[Dict[str, Any]] = []
         for entry in value or []:
             if isinstance(entry, dict):
                 out.append(entry)
             elif isinstance(entry, str):
-                out.append({"skill_id": entry, "activated_at": None})
+                out.append({"skill_id": entry})
             elif isinstance(entry, (list, tuple)) and entry:
-                skill_id = entry[0]
-                activated_at = entry[1] if len(entry) > 1 else None
-                out.append({"skill_id": skill_id, "activated_at": activated_at})
+                handler = {"skill_id": entry[0]}
+                if len(entry) > 1:
+                    handler["activated_at"] = entry[1]
+                out.append(handler)
             else:
                 out.append(entry)
         return out
@@ -1385,6 +1388,11 @@ class Session(_SpecSession):
         """
         LOG.warning("update_history has been deprecated, "
                     "session no longer has a message history")
+
+    @classmethod
+    def from_dict(cls, payload: Optional[Dict[str, Any]]) -> "Session":
+        """Same as `deserialize`, so that the legacy aliases survive."""
+        return cls.deserialize(payload)
 
     @staticmethod
     def deserialize(data: Dict):

@@ -453,3 +453,45 @@ class TestFullCanonicalRoundTrip(TestCase):
         self.assertEqual(back.active_skills, [["legacy.a", 1.0], ["legacy.b", 2.0]])
         self.assertEqual(back.utterance_states,
                          {"resp.skill": UtteranceState.RESPONSE.value})
+
+
+class TestLegacyActiveSkillsWithoutTime(TestCase):
+    """A legacy active_skills entry with no time gets the current time."""
+
+    LEGACY = ["a.skill", ["b.skill"], ["c.skill", 5.0]]
+
+    def _check(self, handlers):
+        now = time.time()
+        self.assertEqual([h["skill_id"] for h in handlers],
+                         ["a.skill", "b.skill", "c.skill"])
+        for handler in handlers[:2]:
+            self.assertIsInstance(handler["activated_at"], float)
+            self.assertLess(abs(now - handler["activated_at"]), 5)
+        self.assertEqual(handlers[2]["activated_at"], 5.0)
+
+    def test_constructor(self):
+        self._check(Session("x", active_skills=self.LEGACY).active_handlers)
+
+    def test_deserialize(self):
+        data = {"session_id": "x", "active_skills": self.LEGACY}
+        self._check(Session.deserialize(data).active_handlers)
+
+    def test_from_dict_keeps_legacy_key(self):
+        data = {"session_id": "x", "active_skills": self.LEGACY}
+        self._check(Session.from_dict(data).active_handlers)
+        self.assertEqual(
+            Session.from_dict({"active_skills": [["skill_a", 123.0]]}
+                              ).active_handlers,
+            [{"skill_id": "skill_a", "activated_at": 123.0}])
+
+    def test_setter(self):
+        session = Session("x")
+        session.active_skills = self.LEGACY
+        self._check(session.active_handlers)
+
+    def test_serialize_round_trip_has_no_null(self):
+        wire = Session("x", active_skills=self.LEGACY).serialize()
+        self.assertTrue(wire["active_handlers"])
+        for handler in wire["active_handlers"]:
+            self.assertIsNotNone(handler["activated_at"])
+        self._check(Session.deserialize(wire).active_handlers)
