@@ -828,6 +828,17 @@ class MessageBusClient:
             return
         self.emitter.emit(canonical, _verbatim_copy(message, canonical))
 
+    def _own_session(self) -> Session:
+        """The session this client stamps on a message that carries none.
+
+        The default session is read live from the store. A named session is
+        client-owned (OVOS-SESSION-2 §2.5, §6.4), so the object this client
+        was constructed with is the authority.
+        """
+        if self.session_id == DEFAULT_SESSION_ID:
+            return SessionManager.get_default_session()
+        return self.session or Session(self.session_id)
+
     def _take_inbound_session(self, message: Message):
         """Check an arriving message's session carrier. Nothing else.
 
@@ -851,17 +862,10 @@ class MessageBusClient:
     def emit(self, message: Message):
         """Send a message on the websocket.
 
-        A message with no ``session`` in its context gets one from a client
-        that owns a named session (OVOS-SESSION-2 §6.4), and from a
-        default-session client in the process that owns the default store
-        (§3.2). Any other default-session client adds nothing (§6.5).
+        A message with no ``session`` in its context gets this client's own.
         """
         if "session" not in message.context:
-            if self.session_id != DEFAULT_SESSION_ID:
-                message.context["session"] = self.session.serialize()
-            elif SessionManager.owns_default_session:
-                message.context["session"] = \
-                    SessionManager.get_default_session().serialize()
+            message.context["session"] = self._own_session().serialize()
 
         # a single logical emit puts exactly ONE message on the wire. The
         # namespace counterpart is bridged to listeners on the RECEIVE side

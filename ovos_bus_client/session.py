@@ -1424,7 +1424,7 @@ class Session(_SpecSession):
                             for name in SESSION1_REGISTERED_FIELDS
                             if (value := getattr(_canon, name))}
         # these are explicit __init__ params, so they leave the canonical bag
-        uid = canonical_kwargs.pop("session_id", None) or DEFAULT_SESSION_ID
+        uid = canonical_kwargs.pop("session_id", None)
         lang = canonical_kwargs.pop("lang", None)
         site_id = canonical_kwargs.pop("site_id", None)
         pipeline = canonical_kwargs.pop("pipeline", [])
@@ -1537,7 +1537,12 @@ class Session(_SpecSession):
             if isinstance(session, dict) and lang and "lang" not in session:
                 session["lang"] = lang
             return Session.deserialize(session)
-        if not message:
+        if message:
+            LOG.warning(f"No session context in message:{message.msg_type}")
+            LOG.debug(f"Update ovos-bus-client or add `session` to "
+                      f"`message.context` where emitted. "
+                      f"context={message.context}")
+        else:
             LOG.warning(f"No message found, using default session")
         return SessionManager.get_default_session()
 
@@ -1557,11 +1562,6 @@ class _BusSessionManagerMixin:
     ``reset_default_session``.
     """
     bus = None
-    #: True in the process that owns the default-session store, the
-    #: orchestrator (OVOS-SESSION-2 §2.3). That process sets it. A bus client
-    #: of the owner puts the stored default session on a Message that has
-    #: none (§3.2); a client of any other process adds nothing (§6.5).
-    owns_default_session = False
     #: Pre-spec mirror of ``sessions["default"]``: written, never read here.
     #: Removed in <_NEXT_MAJOR_VERSION>.
     default_session: Optional[Session] = None
@@ -1675,6 +1675,11 @@ class _BusSessionManagerMixin:
         if message is None:
             LOG.debug("No message, use default session")
             return cls.get_default_session()
+        if message.context.get("session") is None:
+            LOG.warning(f"No session context in message:{message.msg_type}")
+            LOG.debug(f"Update ovos-bus-client or add `session` to "
+                      f"`message.context` where emitted. "
+                      f"context={message.context}")
         return _spec_get(cls, message)
 
     @staticmethod
@@ -1867,7 +1872,7 @@ class _BusSessionManagerMixin:
             except MalformedSession as e:
                 LOG.warning(f"ignoring malformed ovos.session.sync payload: {e}")
                 inbound = None
-            if inbound and inbound.session_id == DEFAULT_SESSION_ID:
+            if inbound and inbound.session_id in (None, "", DEFAULT_SESSION_ID):
                 cls._merge_into_default(parse_session_payload(raw))
                 LOG.debug("merged ovos.session.sync default-session payload")
                 return

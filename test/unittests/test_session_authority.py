@@ -8,7 +8,7 @@ session seen in passing belongs to somebody else.
 import importlib
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import ovos_bus_client.session as session_module
 from ovos_bus_client.client.client import MessageBusClient
@@ -48,12 +48,11 @@ class TestNamedClientEmitsItsOwnSession(unittest.TestCase):
         self.assertEqual(carrier.lang, "pt-PT")
         self.assertEqual(carrier.site_id, "kitchen")
 
-    def test_default_client_of_the_store_owner_emits_the_live_store(self):
+    def test_default_client_emits_the_live_store(self):
         bus = _client()
         SessionManager.get_default_session().site_id = "hallway"
         msg = Message("speak", {"utterance": "hi"})
-        with patch.object(SessionManager, "owns_default_session", True):
-            bus.emit(msg)
+        bus.emit(msg)
         self.assertEqual(
             Session.deserialize(msg.context["session"]).site_id, "hallway")
 
