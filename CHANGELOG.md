@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.11.50a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.50a1) (2026-12-08)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.49a1...2.11.50a1)
+
+**Merged pull requests:**
+
+- feat: OCPInterface.play takes the full result set as disambiguation [\#464](https://github.com/OpenVoiceOS/ovos-bus-client/pull/464) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- fix: a GUI frame that is not a JSON object is discarded, the connection stays [\#462](https://github.com/OpenVoiceOS/ovos-bus-client/pull/462) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.11.49a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.49a1) (2026-12-07)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.48a1...2.11.49a1)
@@ -366,17 +375,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.10a1...2.11.11a1)
 
-**Merged pull requests:**
-
-- fix: restore pre-spec EventScheduler surface, dual-emit topics, nested location and async-client compat twins [\#335](https://github.com/OpenVoiceOS/ovos-bus-client/pull/335) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.10a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.10a1) (2026-09-05)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.9a1...2.11.10a1)
-
-**Merged pull requests:**
-
-- fix: own the pre-spec session shims bus-client grafts onto spec-tools [\#336](https://github.com/OpenVoiceOS/ovos-bus-client/pull/336) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.9a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.9a1) (2026-09-05)
 
