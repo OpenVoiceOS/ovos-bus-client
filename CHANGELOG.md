@@ -1,8 +1,8 @@
 # Changelog
 
-## [2.11.50a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.50a1) (2026-12-08)
+## [2.12.0a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.0a1) (2026-12-08)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.49a1...2.11.50a1)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.49a1...2.12.0a1)
 
 **Merged pull requests:**
 
