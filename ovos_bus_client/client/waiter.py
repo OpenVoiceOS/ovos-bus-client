@@ -15,15 +15,10 @@ from typing import List, Union
 
 
 class MessageWaiter:
-    """Wait for a single message.
+    """Wait for the first message of one of the given types.
 
-    Encapsulate the wait for a message logic separating the setup from
-    the actual waiting act so the waiting can be setup, actions can be
-    performed and _then_ the message can be waited for.
-
-    Arguments:
-        bus: Bus to check for messages on
-        message_type: message type(s) to wait for
+    The listeners are registered on construction, so a caller can set the
+    wait up, send its request, and then call :meth:`wait`.
     """
     def __init__(self, bus, message_type: Union[str, List[str]]):
         self.bus = bus
@@ -31,28 +26,18 @@ class MessageWaiter:
             message_type = [message_type]
         self.msg_type = message_type
         self.received_msg = None
-        # Setup response handler
         self.response_event = Event()
         for msg in self.msg_type:
             self.bus.once(msg, self._handler)
 
     def _handler(self, message):
-        """Receive response data."""
         self.received_msg = message
         self.response_event.set()
 
     def wait(self, timeout=3.0):
-        """Wait for message.
-
-        Arguments:
-            timeout (int or float): seconds to wait for message
-
-        Returns:
-            Message or None
-        """
+        """Return the message, or None after ``timeout`` seconds."""
         self.response_event.wait(timeout)
         if not self.response_event.is_set():
-            # Clean up the event handler
             try:
                 for msg in self.msg_type:
                     self.bus.remove(msg, self._handler)

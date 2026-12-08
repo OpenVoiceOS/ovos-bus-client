@@ -321,21 +321,21 @@ class OCPInterface:
         assert isinstance(tracks, list)
         # support Playlist and MediaEntry objects in tracks
         for idx, track in enumerate(tracks):
-            if isinstance(track, dict):
-                tracks[idx] = dict2entry(track)
-            if isinstance(track, PluginStream):
+            entry = dict2entry(track) if isinstance(track, dict) else track
+            if isinstance(entry, PluginStream):
                 # TODO - this method will be deprecated
                 #  once all SEI parsers can handle the new objects
                 #  this module can serialize them just fine,
                 #  but we dont know who is listening
-                tracks[idx] = track.as_media_entry
-            elif isinstance(track, list) and not isinstance(track, Playlist):
-                tracks[idx] = OCPInterface.norm_tracks(track)
-            elif not isinstance(track, (Playlist, MediaEntry)):
+                entry = entry.as_media_entry
+            elif isinstance(entry, list) and not isinstance(entry, Playlist):
+                entry = OCPInterface.norm_tracks(entry)
+            elif not isinstance(entry, (Playlist, MediaEntry)):
                 # TODO - support string uris
                 # let it fail in next assert
                 # log all bad entries before failing
-                LOG.error(f"Bad track, invalid type: {track}")
+                LOG.error(f"Bad track, invalid type: {entry}")
+            tracks[idx] = entry
         assert all(isinstance(t, (MediaEntry, Playlist, PluginStream)) for t in tracks)
         return tracks
 
@@ -368,30 +368,38 @@ class OCPInterface:
                                               "replace": replace, "sort_by_conf": sort_by_conf}))
 
     @_ensure_message_kwarg()
-    def play(self, tracks: list, utterance=None, source_message: Optional[Message] = None):
+    def play(self, tracks: list, utterance=None, source_message: Optional[Message] = None,
+             *, disambiguation: Optional[list] = None):
         """Start playback.
         Args:
             tracks: track dict or list of track dicts (OCP result style)
             utterance: forward utterance for further processing by OCP
             source_message: bus message that triggered this action
+            disambiguation: the full result set that ``tracks`` comes from
+                (OVOS-OCP-1 §4.2.1), which the player keeps for a later
+                "play something else"
         """
         tracks = self.norm_tracks(tracks)
         utterance = utterance or ''
         playlist = tracks
-        disambiguation = []
+        results = []
         try:
             from ovos_utils.ocp import Playlist, MediaEntry, PluginStream, dict2entry
             if isinstance(tracks[0], Playlist):
                 playlist = tracks[0]
-                disambiguation = tracks
+                results = tracks
         except ImportError as e:
             LOG.warning("can't handle Playlist results properly, please update ovos-utils to >= 0.1.0")
+
+        if disambiguation is not None:
+            # a copy: norm_tracks replaces the items of its argument
+            results = self.norm_tracks(list(disambiguation))
 
         media = playlist[0]
         self.bus.emit(source_message.forward('ovos.common_play.play',
                                              {"media": media.as_dict,
                                               "playlist": [t.as_dict for t in playlist],
-                                              "disambiguation": [t.as_dict for t in disambiguation],
+                                              "disambiguation": [t.as_dict for t in results],
                                               "utterance": utterance}))
 
     @_ensure_message_kwarg()
