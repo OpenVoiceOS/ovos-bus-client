@@ -56,7 +56,7 @@ class TestConnectDoesNotMoveTheDefaultLang(unittest.TestCase):
         client.client.send = MagicMock()
         own = Session("default")
         own.lang = lang
-        client.session = own
+        client._own_session = lambda: own
         return client
 
     def test_a_connect_sends_nothing_at_all(self):

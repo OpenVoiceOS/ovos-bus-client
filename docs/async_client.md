@@ -108,7 +108,7 @@ The current implementation does **not** auto-reconnect on drop (unlike the sync 
 await bus.emit(Message("speak", {"utterance": "Hello"}))
 ```
 
-A client that owns a named session adds it to `message.context["session"]` when the Message has none. In the process that owns the default-session store (`SessionManager.owns_default_session` is `True`; the orchestrator sets it), a default-session client adds the stored default session. Any other default-session client adds nothing, and the Message stays unchanged. `MessageBusClient.emit` follows the same rule.
+The session is automatically injected into `message.context["session"]` if not already present — identical behaviour to `MessageBusClient.emit`.
 
 `emit` raises `ValueError` (or `asyncio.TimeoutError`) if called before `connect()` is awaited.
 
@@ -238,7 +238,7 @@ bus.on("close", lambda: print("disconnected"))
 | `url` | property → `str` | WebSocket URL |
 | `connect` | `async (retry=True, retry_delay=5.0)` | Open connection, start receive loop |
 | `close` | `async ()` | Close connection and cancel receive task |
-| `emit` | `async (message: Message)` | Send message; a named-session client, or a client of the default-store owner, adds its session if absent |
+| `emit` | `async (message: Message)` | Send message; injects session if absent |
 | `wait_for_message` | `async (message_type, timeout=3.0) → Message \| None` | Await a message type |
 | `wait_for_response` | `async (message, reply_type=None, timeout=3.0) → Message \| None` | Emit then await reply |
 | `collect_responses` | `async (message, min_timeout=0.2, max_timeout=3.0, direct_return_func=None) → List[Message]` | Collect multi-handler responses |
