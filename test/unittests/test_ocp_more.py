@@ -50,6 +50,41 @@ class TestOCPInterfaceQueueAndPlay(TestCase):
         self.assertIn("media", emitted.data)
         self.assertIn("playlist", emitted.data)
 
+    def test_play_without_disambiguation(self):
+        self.ocp.play(_track_dicts()[:1], source_message=self.src)
+        self.assertEqual(_last(self.bus).data["disambiguation"], [])
+
+    def test_play_carries_the_result_set(self):
+        results = _track_dicts() + [{"uri": "https://c", "title": "C"}]
+        self.ocp.play(results[:1], disambiguation=results, source_message=self.src)
+        data = _last(self.bus).data
+        self.assertEqual(data["media"]["uri"], "https://a")
+        self.assertEqual([t["uri"] for t in data["playlist"]], ["https://a"])
+        self.assertEqual([t["uri"] for t in data["disambiguation"]],
+                         ["https://a", "https://b", "https://c"])
+        self.assertEqual([t["title"] for t in data["disambiguation"]], ["A", "B", "C"])
+
+    def test_play_leaves_the_caller_list_unchanged(self):
+        results = _track_dicts()
+        self.ocp.play(_track_dicts()[:1], disambiguation=results, source_message=self.src)
+        self.assertEqual(results, _track_dicts())
+
+    def test_play_of_a_playlist_keeps_the_tracks_as_the_result_set(self):
+        from ovos_utils.ocp import MediaEntry, Playlist
+        album = Playlist(title="P")
+        album.append(MediaEntry(uri="https://a", title="A"))
+        album.append(MediaEntry(uri="https://b", title="B"))
+        self.ocp.play([album, MediaEntry(uri="https://c", title="C")],
+                      source_message=self.src)
+        data = _last(self.bus).data
+        self.assertEqual(data["media"]["uri"], "https://a")
+        self.assertEqual([t["uri"] for t in data["playlist"]], ["https://a", "https://b"])
+        self.assertEqual([t["title"] for t in data["disambiguation"]], ["P", "C"])
+
+    def test_play_with_an_empty_result_set(self):
+        self.ocp.play(_track_dicts()[:1], disambiguation=[], source_message=self.src)
+        self.assertEqual(_last(self.bus).data["disambiguation"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

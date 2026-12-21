@@ -63,7 +63,7 @@ Methods (all on `OCPInterface`):
 |---|---|
 | `queue(tracks, source_message=None)` | Append tracks to the queue (`ocp.py:343`). |
 | `populate_search_results(tracks, ...)` | Push search results into the OCP UI (`ocp.py:355`). |
-| `play(tracks, utterance=None, source_message=None)` | Start playback (`ocp.py:371`). |
+| `play(tracks, utterance=None, source_message=None, *, disambiguation=None)` | Start playback (`ocp.py:371`). `disambiguation` is the full result set that `tracks` comes from; the player keeps it for a later "play something else" (OVOS-OCP-1 §4.2.1). |
 | `stop()`, `next()`, `prev()`, `pause()`, `resume()` | Standard transport. |
 
 ### Classic audio service interface
