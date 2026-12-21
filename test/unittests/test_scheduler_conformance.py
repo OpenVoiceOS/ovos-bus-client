@@ -2,7 +2,6 @@
 them that a scheduler gets wrong in production rather than in a spec.
 """
 import json
-import pytest
 from glob import glob
 import os
 import tempfile
@@ -144,7 +143,6 @@ class TestValidationAndAnswers(SchedulerTestCase):
             data={"blob": "x" * (MAX_DATA_BYTES + 100)})
         self.assertEqual(answer.data["error"], "payload_too_large")
 
-    @pytest.mark.xfail(strict=True, reason="ovos-bus-client#475")
     def test_a_large_context_does_not_count_against_the_data_cap(self):
         """The cap applies to `data` only; the request context is stored
         and replayed unchanged, whatever its size (ovos-bus-client#475)."""
