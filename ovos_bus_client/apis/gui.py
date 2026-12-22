@@ -906,8 +906,8 @@ class GUIInterface:
         if not self.bus:
             raise RuntimeError("bus not set, did you call self.bind() ?")
         self.clear()
-        self.bus.emit(Message("mycroft.gui.screen.close",
-                              {"skill_id": self.skill_id}))
+        self.bus.emit(self._gui_message("mycroft.gui.screen.close",
+                                        {"skill_id": self.skill_id}))
 
     def shutdown(self):
         """

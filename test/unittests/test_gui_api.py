@@ -3,8 +3,6 @@ import unittest
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from ovos_bus_client.apis.gui import GUIInterface, GUIWidgets, _GUIDict
 from ovos_bus_client.message import Message
 
@@ -421,7 +419,6 @@ class TestReleaseSession(TestCase):
         return [c.args[0] for c in self.bus.emit.call_args_list
                 if c.args[0].msg_type == "mycroft.gui.screen.close"]
 
-    @pytest.mark.xfail(strict=True, raises=KeyError, reason="ovos-bus-client#479")
     def test_release_closes_the_screen_of_the_handled_session(self):
         def stop_handler(message):
             self.gui.release()
