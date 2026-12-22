@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.12.2a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.2a2) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.2a1...2.12.2a2)
+
+**Merged pull requests:**
+
+- fix: the scheduler data cap counts UTF-8 bytes, not ASCII escapes [\#477](https://github.com/OpenVoiceOS/ovos-bus-client/pull/477) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- test: strict xfail for the session graft against SESSION-1 \(\#437\) [\#473](https://github.com/OpenVoiceOS/ovos-bus-client/pull/473) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.12.2a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.2a1) (2026-12-22)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.1a1...2.12.2a1)
@@ -362,10 +371,6 @@
 ## [2.11.13a3](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.13a3) (2026-09-06)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.13a2...2.11.13a3)
-
-**Merged pull requests:**
-
-- docs: session-sync constant and the spec-tools pairing in prerelease quirks [\#346](https://github.com/OpenVoiceOS/ovos-bus-client/pull/346) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.13a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.13a2) (2026-09-06)
 
