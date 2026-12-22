@@ -3,6 +3,8 @@ import unittest
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from ovos_bus_client.apis.gui import GUIInterface, GUIWidgets, _GUIDict
 from ovos_bus_client.message import Message
 
@@ -406,6 +408,35 @@ class TestReleaseAndShutdown(TestCase):
         self.gui.shutdown()
         # bus.remove should have been called at least for the registered handler
         self.assertTrue(self.bus.remove.called)
+
+
+class TestReleaseSession(TestCase):
+    """`release` closes the screen of the session that is being handled."""
+
+    def setUp(self):
+        self.bus = MagicMock()
+        self.gui = GUIInterface(skill_id="t.skill", bus=self.bus)
+
+    def _closes(self):
+        return [c.args[0] for c in self.bus.emit.call_args_list
+                if c.args[0].msg_type == "mycroft.gui.screen.close"]
+
+    @pytest.mark.xfail(strict=True, raises=KeyError, reason="ovos-bus-client#479")
+    def test_release_closes_the_screen_of_the_handled_session(self):
+        def stop_handler(message):
+            self.gui.release()
+
+        stop_handler(Message("mycroft.stop", {}, {"session": {"session_id": "satellite-1"}}))
+        sessions = [m.context["session"]["session_id"] for m in self._closes()]
+        self.assertEqual(sessions, ["satellite-1"])
+
+    def test_release_without_a_handled_message_names_no_session(self):
+        # the bus client then stamps its own session, `default` on the device
+        self.gui.release()
+        closes = self._closes()
+        self.assertEqual(len(closes), 1)
+        self.assertNotIn("session", closes[0].context)
+        self.assertEqual(closes[0].data["skill_id"], "t.skill")
 
 
 class TestGUISet(TestCase):
