@@ -155,6 +155,15 @@ class TestValidationAndAnswers(SchedulerTestCase):
             data=data)
         self.assertTrue(answer.data["ok"], answer.data)
 
+    def test_a_lone_surrogate_in_data_stays_accepted(self):
+        """A lone surrogate can arrive from the wire and was accepted before
+        the UTF-8 measurement; it stays accepted (ovos-bus-client#477)."""
+        answer = self.schedule(
+            at=iso(datetime.now(timezone.utc) + timedelta(hours=1)),
+            data=Message.deserialize(
+                '{"type":"x","data":{"k":"\\ud800"},"context":{}}').data)
+        self.assertTrue(answer.data["ok"], answer.data)
+
     def test_until_with_a_one_shot_is_rejected(self):
         answer = self.schedule(at=iso(datetime.now(timezone.utc)),
                                until=iso(datetime.now(timezone.utc)))

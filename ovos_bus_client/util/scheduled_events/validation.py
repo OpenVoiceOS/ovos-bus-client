@@ -107,7 +107,8 @@ def _validated_payload(data) -> dict:
         raise ScheduleError("invalid_record", "data must be an object")
     try:
         size = len(json.dumps(payload, separators=(",", ":"),
-                              ensure_ascii=False).encode("utf-8"))
+                              ensure_ascii=False).encode("utf-8",
+                                                         "surrogatepass"))
     except (TypeError, ValueError):
         raise ScheduleError("invalid_record", "data is not JSON serializable")
     if size > MAX_DATA_BYTES:
