@@ -1,11 +1,13 @@
 """The scheduler client, talking to a real scheduler over an in-memory bus."""
 import os
+import shutil
 import tempfile
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import TestCase
 
+import pytest
 from ovos_utils.fakebus import FakeBus
 
 from ovos_bus_client.apis.events import EventSchedulerInterface
@@ -195,6 +197,102 @@ class TestHandlerOwnership(ClientTestCase):
         self.client.schedule("tick", every={"seconds": 10})
         self.bus.emit(_fired("skill.a.tick"))
         self.assertEqual(len(seen), 1)
+
+
+class TestRepeatedFire(ClientTestCase):
+    """A scheduler that dies between a fire and its record fires again (§5.1)."""
+
+    def make_client(self, skill_id):
+        return EventSchedulerInterface(bus=self.bus, skill_id=skill_id)
+
+    def every_ten_minutes(self):
+        return {"seconds": 600, "start": self.just_now().isoformat()}
+
+    def fire_and_lose_the_record(self):
+        """Fire what is due, then restart from the store as it was before."""
+        before = f"{self.store}.before"
+        shutil.copy(self.store, before)
+        self.service._evaluate()
+        self.service.shutdown()
+        os.replace(before, self.store)
+        self.service = ScheduledEventService(self.bus, store_path=self.store,
+                                             autostart=False)
+
+    def fire(self, event, schedule_id, due):
+        self.bus.emit(Message(event, {}, {"scheduler": {"id": schedule_id,
+                                                        "due": due}}))
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError,
+                       reason="ovos-workshop#818")
+    def test_the_handler_runs_once_for_one_occurrence(self):
+        fires, seen = [], []
+        self.bus.on("skill.a.tick", fires.append)
+        self.client.schedule("tick", seen.append,
+                             every=self.every_ten_minutes())
+        self.fire_and_lose_the_record()
+        self.service.replay()
+        dues = [fire.context["scheduler"]["due"] for fire in fires]
+        if len(dues) != 2 or len(set(dues)) != 1:
+            pytest.fail(f"expected one repeated fire, got {dues}")
+        self.assertEqual(len(seen), 1)
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError,
+                       reason="ovos-workshop#818")
+    def test_a_handler_given_again_does_not_run_for_the_repeat(self):
+        # an owner re-creates its schedules when the scheduler comes back
+        first, second = [], []
+        every = self.every_ten_minutes()
+        self.client.schedule("tick", first.append, every=every)
+        self.fire_and_lose_the_record()
+        self.client.schedule("tick", second.append, every=every)
+        self.service.replay()
+        if len(first) != 1:
+            pytest.fail(f"the first fire ran {len(first)} times")
+        self.assertEqual(second, [])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError,
+                       reason="ovos-workshop#818")
+    def test_the_older_repeating_method_runs_its_handler_once(self):
+        seen = []
+        with self.assertWarns(DeprecationWarning):
+            self.client.schedule_repeating_event(seen.append, self.just_now(),
+                                                 600, name="tick")
+        self.fire_and_lose_the_record()
+        if len(seen) != 1:
+            pytest.fail(f"the first fire ran {len(seen)} times")
+        self.service.replay()
+        self.assertEqual(len(seen), 1)
+
+    def test_every_due_instant_runs_the_handler(self):
+        seen = []
+        self.client.schedule("tick", seen.append, every={"seconds": 600})
+        for minute in ("00", "10", "20"):
+            self.fire("skill.a.tick", "tick", f"2031-03-29T07:{minute}:00+00:00")
+        self.assertEqual(len(seen), 3)
+
+    def test_schedules_that_share_an_event_and_an_instant_all_run(self):
+        seen = []
+        self.client.schedule("tick", seen.append, every={"seconds": 600})
+        for schedule_id in ("tick", "other"):
+            self.fire("skill.a.tick", schedule_id, "2031-03-29T07:00:00+00:00")
+        self.assertEqual([m.context["scheduler"]["id"] for m in seen],
+                         ["tick", "other"])
+
+    def test_a_message_that_names_no_occurrence_always_runs(self):
+        seen = []
+        self.client.schedule("tick", seen.append, every={"seconds": 600})
+        for context in ({}, {}, {"scheduler": {"id": "tick"}},
+                        {"scheduler": {"id": "tick"}}):
+            self.bus.emit(Message("skill.a.tick", {}, context))
+        self.assertEqual(len(seen), 4)
+
+    def test_a_cancelled_schedule_starts_over(self):
+        seen = []
+        for _ in range(2):
+            self.client.schedule("tick", seen.append, every={"seconds": 600})
+            self.fire("skill.a.tick", "tick", "2031-03-29T07:00:00+00:00")
+            self.client.cancel("tick")
+        self.assertEqual(len(seen), 2)
 
 
 class TestRequestContext(ClientTestCase):
