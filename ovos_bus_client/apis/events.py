@@ -8,6 +8,7 @@ behaviour for one stable cycle and warn, naming their replacement.
 """
 import time
 import warnings
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from typing import Callable, Optional, Union
 
@@ -16,7 +17,8 @@ from ovos_utils.log import LOG, log_deprecation
 from ovos_config.locale import get_config_tz
 from ovos_utils.time import now_local
 
-from ovos_bus_client.apis.scheduler import SchedulerClient, SchedulerError
+from ovos_bus_client.apis.scheduler import (
+    SchedulerClient, SchedulerError, ignore_repeated_fires)
 from ovos_bus_client.message import Message
 from ovos_bus_client.util.scheduled_events import topics
 from ovos_bus_client.util.scheduled_events.legacy import LEGACY_REMOVAL_VERSION
@@ -104,7 +106,8 @@ class EventSchedulerInterface(SchedulerClient):
 
         wrapped = create_basic_wrapper(handler, on_error)
         if repeat_interval:
-            self.events.add(unique_name, wrapped)
+            self.events.add(unique_name,
+                            ignore_repeated_fires(wrapped, OrderedDict()))
         else:
             def once_wrapper(message):
                 # removed before the call, so the handler may re-schedule itself;

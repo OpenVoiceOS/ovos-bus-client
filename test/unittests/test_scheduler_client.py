@@ -12,7 +12,8 @@ from ovos_utils.fakebus import FakeBus
 
 from ovos_bus_client.apis.events import EventSchedulerInterface
 from ovos_bus_client.message import Message
-from ovos_bus_client.apis.scheduler import SchedulerClient, SchedulerError
+from ovos_bus_client.apis.scheduler import (
+    REMEMBERED_SCHEDULES, SchedulerClient, SchedulerError)
 from ovos_bus_client.util.scheduled_events import ScheduledEventService, topics
 
 
@@ -222,8 +223,6 @@ class TestRepeatedFire(ClientTestCase):
         self.bus.emit(Message(event, {}, {"scheduler": {"id": schedule_id,
                                                         "due": due}}))
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError,
-                       reason="ovos-workshop#818")
     def test_the_handler_runs_once_for_one_occurrence(self):
         fires, seen = [], []
         self.bus.on("skill.a.tick", fires.append)
@@ -236,8 +235,6 @@ class TestRepeatedFire(ClientTestCase):
             pytest.fail(f"expected one repeated fire, got {dues}")
         self.assertEqual(len(seen), 1)
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError,
-                       reason="ovos-workshop#818")
     def test_a_handler_given_again_does_not_run_for_the_repeat(self):
         # an owner re-creates its schedules when the scheduler comes back
         first, second = [], []
@@ -250,8 +247,6 @@ class TestRepeatedFire(ClientTestCase):
             pytest.fail(f"the first fire ran {len(first)} times")
         self.assertEqual(second, [])
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError,
-                       reason="ovos-workshop#818")
     def test_the_older_repeating_method_runs_its_handler_once(self):
         seen = []
         with self.assertWarns(DeprecationWarning):
@@ -285,6 +280,15 @@ class TestRepeatedFire(ClientTestCase):
                         {"scheduler": {"id": "tick"}}):
             self.bus.emit(Message("skill.a.tick", {}, context))
         self.assertEqual(len(seen), 4)
+
+    def test_the_memory_of_past_fires_is_bounded(self):
+        self.client.schedule("tick", lambda m: None, every={"seconds": 600})
+        for n in range(REMEMBERED_SCHEDULES + 50):
+            self.fire("skill.a.tick", f"id-{n}", "2031-03-29T07:00:00+00:00")
+            self.fire("skill.a.tick", "tick", f"due-{n}")
+        remembered = self.client._last_due["tick"]
+        self.assertEqual(len(remembered), REMEMBERED_SCHEDULES)
+        self.assertEqual(remembered["tick"], f"due-{n}")
 
     def test_a_cancelled_schedule_starts_over(self):
         seen = []
