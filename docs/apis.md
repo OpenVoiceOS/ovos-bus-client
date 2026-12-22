@@ -44,6 +44,11 @@ clients; you don't call a "sync" function (`gui.py:249`).
 reloaded (`gui.py:134`). `setup_default_handlers()` registers the standard
 event names the OVOS skill base class expects (`gui.py:199`).
 
+`release()` clears the values and closes the skill's screen. It acts on the
+session of the message that the skill handles, so a release for a satellite
+does not close the screen of the local device. Without a handled message, it
+acts on the session of the bus client.
+
 ## `OCPInterface` — `ovos_bus_client/apis/ocp.py:303`
 
 The OCP (OVOS Common Playback) media-player control API. Queue tracks, play,
