@@ -1,8 +1,20 @@
 # Changelog
 
+## [2.12.4a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.4a1) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.3a1...2.12.4a1)
+
+**Merged pull requests:**
+
+- fix: GUIInterface.release\(\) closes the screen of the handled session [\#480](https://github.com/OpenVoiceOS/ovos-bus-client/pull/480) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.12.3a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.3a1) (2026-12-22)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.2a1...2.12.3a1)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.2a2...2.12.3a1)
+
+## [2.12.2a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.2a2) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.2a1...2.12.2a2)
 
 **Merged pull requests:**
 
@@ -359,10 +371,6 @@
 ## [2.11.13a5](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.13a5) (2026-09-06)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.13a4...2.11.13a5)
-
-**Merged pull requests:**
-
-- docs: async sender quirk names the reconnect backoff as the overflow path [\#349](https://github.com/OpenVoiceOS/ovos-bus-client/pull/349) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.13a4](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.13a4) (2026-09-06)
 
