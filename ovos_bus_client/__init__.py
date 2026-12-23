@@ -32,11 +32,11 @@ clients connected to the bus.
 """
 
 __all__ = [
-    MessageBusClient,
-    AsyncMessageBusClient,
-    GUIWebsocketClient,
-    GUIMessage,
-    Message,
-    send,
-    client_from_config
+    "MessageBusClient",
+    "AsyncMessageBusClient",
+    "GUIWebsocketClient",
+    "GUIMessage",
+    "Message",
+    "send",
+    "client_from_config"
 ]

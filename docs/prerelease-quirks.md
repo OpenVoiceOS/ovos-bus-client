@@ -9,6 +9,111 @@ This file resets at the next stable release. At that point its contents
 become upgrade notes for the `1.5.0 -> next-stable` jump, and a new, empty
 quirks log starts.
 
+## 2.11.29a2
+
+`MessageBusClient` reconnects after the server closes the connection with a
+close frame. With `websocket-client` older than 1.9.1 the receive thread
+ended instead and the client stayed offline until the process restarted.
+`bus.close()` is the one call that stops the reconnect loop.
+
+## 2.11.29a1
+
+`MessageBusClient.remove_all_listeners(event_name)` releases the dedup
+bookkeeping of the listeners it removes, as `remove()` does. Before, the
+handler registrations, the per-handler mirror guard and the intent-pair
+guard stayed in memory after the call. No guard outlives
+the last listener of its topic pair.
+
+## 2.11.26a2
+
+A namespace counterpart carries the sender's session verbatim. This includes
+the `lang` and `active_skills` of a `default` session. Before, the receiving
+process re-stamped its own default session onto the counterpart, so a handler
+bound to both spellings of a topic ran twice and saw a different `lang` on
+each.
+
+## 2.11.27a2
+
+`AsyncMessageBusClient.on()` and `once()` run a handler bound to both
+spellings of a migrated topic once per emit, as `MessageBusClient` does. A
+handler on both `recognizer_loop:utterance` and `ovos.utterance.handle` no
+longer runs twice for one utterance. `remove()` and `remove_all_listeners()`
+release the guards. A handler on a shape-changing pair such as
+`detach_intent` and `ovos.intent.deregister` still runs twice, in both
+clients, because the two frames carry different payloads.
+
+The async client also has the intent-topic pair guard of the sync client. One
+guard covers an intent topic and its `.intent` spelling, so it works for
+handlers bound through separate closures. The trade-off is the same as in the
+sync client: if unrelated handler A listens on the canonical spelling and
+unrelated handler B listens on the suffixed spelling of one async client, the
+dispatch reaches only one of them. Listen on `message`, or use a second
+client, to observe the other spelling.
+
+## 2.11.16a1
+
+`MessageBusClient` reconnects from `run_forever()`'s loop instead of
+recursing into a new `run_forever()` from inside `on_error()`. The old shape
+nested every reconnect attempt inside the stack frame of the failed one, so
+on a bus that stayed away for a while (a messagebus pod being recreated) each
+failed attempt added a few frames that never unwound while the bus stayed
+up, every logged traceback repeated every earlier failure, and after enough
+attempts the receive thread hit the recursion limit and died silently: the
+client never reconnected again. Observable differences: the stack depth in
+callbacks is constant across reconnects, `close()` interrupts a reconnect
+wait immediately, a `close` event is delivered on every disconnect (before
+`reconnecting`), and `on_error()` returns without sleeping.
+
+Socket-level failures (`EPERM`, `EACCES`, `EHOSTUNREACH`, `ENETUNREACH`,
+`ENETDOWN`, `EHOSTDOWN`, `ETIMEDOUT`, `EPIPE`, `ENOTCONN`, `EBADF`,
+`ECONNABORTED`, `EADDRNOTAVAIL`, DNS and websocket timeouts) are now handled
+like `ECONNREFUSED`/`ECONNRESET`: one warning line, no traceback, no `error`
+event. A listener on `error` that relied on receiving `PermissionError` or
+`OSError` from a failed connect will no longer see it.
+
+The reconnect backoff carries a random +/-20 % jitter and its bounds are
+class attributes (`RECONNECT_INITIAL_S`, `RECONNECT_MAX_S`,
+`RECONNECT_JITTER`); the defaults keep the 5 s -> 60 s ramp.
+
+## 2.11.13a4
+
+`websocket.async_sender` (env `OVOS_BUS_ASYNC_SENDER`) is a new, off-by-default
+flag that moves outbound writes onto a single dedicated thread instead of the
+calling thread — see [the configuration docs](configuration.md#websocketasync_sender-optional-single-writer-outbound-queue)
+for what it changes. The trade-off worth knowing before turning it on: under
+sustained overflow, a message and its legacy twin (the compatibility frame
+sent alongside a migrated namespace or intent topic) are two separate frames
+on the same bounded queue, so one can be written while the other is silently
+dropped. A consumer that only understands the legacy topic can therefore miss
+a frame that a canonical-topic consumer received. Leave the flag off on any
+deployment that still depends on legacy topics under sustained load.
+
+The realistic production path into the overflow drop is a broker restart, because the client's reconnect backoff progressively waits 5, 10, 20, 40, and then 60 seconds (capped) between reconnection attempts. During this period, frames emitted with the queue on accumulate up to the 5000-frame limit and are then dropped and counted. With the queue off, those same periods block callers instead.
+
+## 2.11.13a1 - 2.11.13a2
+
+`SessionManager` owns the pre-spec session shims outright instead of
+borrowing them from `ovos-spec-tools`: `ovos.session.sync` and
+`ovos.session.update_default` are the client's own `LEGACY_SESSION_SYNC` and
+`LEGACY_SESSION_UPDATE_DEFAULT` string constants, and the default-session
+mirror is written by the client's own `get_default_session` /
+`reset_default_session` overrides rather than by reaching into the registry's
+`_store`. SESSION-2 §2.7 defines no push topic for session sync, so neither
+constant is a `SpecMessage` member.
+
+Pin `ovos-bus-client` and `ovos-spec-tools` from the same alpha channel.
+`ovos-spec-tools` drops its private `_store` classmethod in `1.10.1a1` and
+`SpecMessage.SESSION_SYNC` in `1.11.0a2`. `ovos-bus-client` `2.7.0a1` through
+`2.11.0a1` call `cls._store(...)` directly (fixed in `2.11.1a1`, #313), and
+`2.7.0a1` through `2.11.9a1` reference `SpecMessage.SESSION_SYNC` (replaced by
+the local `LEGACY_SESSION_SYNC` constant in `2.11.10a1`, #336). None of those
+client releases cap `ovos-spec-tools`'s upper bound, so an install that
+upgrades only `ovos-spec-tools` past `1.10.0a1` while `ovos-bus-client` stays
+below `2.11.1a1` goes deaf on named sessions: an inbound session-sync frame
+raises `AttributeError: _store` before local dispatch. The supported pairing
+is `ovos-bus-client>=2.11.10a1` with `ovos-spec-tools>=1.11.0a2`; a partial
+upgrade of only one package is not a supported combination.
+
 ## 2.11.0a1
 
 The event scheduler was rewritten against SCHEDULER-1 and now speaks an
@@ -203,7 +308,10 @@ is cleared on close/error.
 `SessionManager` merges `intent_context` entry-by-entry
 (OVOS-CONTEXT-1 §5.3) instead of replacing the whole dict. A mirrored
 namespace payload is translated onto its counterpart topic correctly.
-`ovos.session.sync` now uses `SpecMessage.SESSION_SYNC`.
+`ovos.session.sync` uses the client's own `LEGACY_SESSION_SYNC` string
+constant rather than a `SpecMessage` enum member: SESSION-2 §2.7 defines no
+push topic for session sync, so the topic has no spec-tools counterpart to
+borrow.
 
 ## 2.4.0a1 - 2.4.1a1
 

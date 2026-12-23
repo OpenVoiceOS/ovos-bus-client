@@ -19,11 +19,6 @@ from ovos_utils import json_dumps
 from ovos_utils.log import LOG, log_deprecation
 
 try:
-    from pyee.asyncio import AsyncIOEventEmitter
-except ImportError:
-    from pyee import AsyncIOEventEmitter
-
-try:
     import websockets
     from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 except ImportError:
@@ -31,17 +26,23 @@ except ImportError:
     ConnectionClosedError = OSError  # type: ignore
     ConnectionClosedOK = OSError  # type: ignore
 
-from ovos_spec_tools.intent_topics import canonical_intent_topic, is_intent_topic
+from ovos_spec_tools.intent_topics import (canonical_intent_topic,
+                                           intent_topic_counterpart,
+                                           is_intent_topic)
 from ovos_spec_tools.messages import NamespaceTranslator
 
-from ovos_bus_client.client.client import (_bus_flag,
+from ovos_bus_client.client.client import (_as_text,
+                                           _bus_flag,
                                            _compute_legacy_intent_twin,
                                            _compute_legacy_namespace_twin,
                                            _verbatim_copy,
                                            INTENT_COMPAT_TWIN_KEY,
-                                           NAMESPACE_COMPAT_TWIN_KEY)
+                                           NAMESPACE_COMPAT_TWIN_KEY,
+                                           twin_witness_book)
+from ovos_bus_client.client.collector import namespace_counterpart
+from ovos_bus_client.client.error_guard import GuardedAsyncIOEmitter
 from ovos_bus_client.conf import load_message_bus_config, MessageBusClientConf
-from ovos_bus_client.message import Message, CollectionMessage
+from ovos_bus_client.message import Message, CollectionMessage, MalformedMessage
 from ovos_bus_client.session import (SessionManager, Session, DEFAULT_SESSION_ID,
                                      MalformedSession, resolve_session_id,
                                      session_carrier, _NEXT_MAJOR_VERSION)
@@ -123,6 +124,8 @@ class AsyncMessageCollector:
         self._queue: asyncio.Queue = asyncio.Queue()
         self.message = message
         self.message.context["__collect_id__"] = self.collect_id
+        counterpart = namespace_counterpart(message.msg_type)
+        self._counterparts = [counterpart] if counterpart else []
 
     def _register_handler(self, msg: Message):
         handler_id = msg.data["handler"]
@@ -141,15 +144,19 @@ class AsyncMessageCollector:
                 self._queue.put_nowait(None)
                 self._all_collected.set()
 
+    def _spellings(self) -> List[str]:
+        """The topics a handler may answer on: the request's own, then its counterpart."""
+        return [self.message.msg_type, *self._counterparts]
+
     def _setup(self):
-        base = self.message.msg_type
-        self.bus.on(base + ".handling", self._register_handler)
-        self.bus.on(base + ".response", self._receive_response)
+        for topic in self._spellings():
+            self.bus.on(topic + ".handling", self._register_handler)
+            self.bus.on(topic + ".response", self._receive_response)
 
     def _teardown(self):
-        base = self.message.msg_type
-        self.bus.remove(base + ".handling", self._register_handler)
-        self.bus.remove(base + ".response", self._receive_response)
+        for topic in self._spellings():
+            self.bus.remove(topic + ".handling", self._register_handler)
+            self.bus.remove(topic + ".response", self._receive_response)
 
     async def collect(self) -> List[Message]:
         """Emit the query and wait for all registered handlers to respond."""
@@ -207,7 +214,9 @@ class AsyncMessageBusClient:
 
         self.config = MessageBusClientConf(config.host, config.port,
                                            config.route, config.ssl)
-        self.emitter = AsyncIOEventEmitter()
+        self.emitter = GuardedAsyncIOEmitter()
+        # pyee re-raises a handler error out of emit() when "error" has no listener
+        self.emitter.on("error", self._log_handler_error)
         self._ws: Optional[websockets.WebSocketClientProtocol] = None
         self._connected = asyncio.Event()
         self._listen_task: Optional[asyncio.Task] = None
@@ -218,6 +227,11 @@ class AsyncMessageBusClient:
         self._translator = NamespaceTranslator(
             modernize=_bus_flag("OVOS_BUS_MODERNIZE", "modernize", default=True),
             emit_legacy=_bus_flag("OVOS_BUS_EMIT_LEGACY", "emit_legacy", default=True))
+        # mirror guards, keyed as in MessageBusClient: per handler for the
+        # namespace migration, per topic pair for the intent-topic compat
+        self._handler_guards = {}        # func -> shared mirror-guard
+        self._dedup_registrations = {}   # func -> [(event_name, wrapped), ...]
+        self._intent_pair_guards = {}    # frozenset({canonical, suffixed}) -> guard
         self._wire_legacy_twins = _bus_flag(
             "OVOS_BUS_WIRE_LEGACY_TWINS", "wire_legacy_twins", default=True)
 
@@ -240,6 +254,10 @@ class AsyncMessageBusClient:
                         "and will stop being served",
                         _NEXT_MAJOR_VERSION)
         self.on("ovos.session.update_default", self._on_default_session_update)
+
+    @staticmethod
+    def _log_handler_error(exc: Exception):
+        LOG.error("AsyncMessageBusClient handler raised: %r", exc, exc_info=exc)
 
     @staticmethod
     def build_url(host: str, port: int, route: str, ssl: bool) -> str:
@@ -283,14 +301,9 @@ class AsyncMessageBusClient:
                 self._connected.set()
                 LOG.debug("AsyncMessageBusClient connected to %s", self.url)
                 self.emitter.emit("open")
-                # DEPRECATED: see MessageBusClient.on_open -- kept one cycle
-                # so a fresh client still learns a pre-spec-tools core's
-                # (e.g. stable 1.3.1) default session on connect.
-                log_deprecation("the connect-time ovos.session.sync request "
-                                "is a pre-spec surface retired by "
-                                "OVOS-SESSION-2 §2.7 and will stop being sent",
-                                _NEXT_MAJOR_VERSION)
-                await self.emit(Message("ovos.session.sync"))
+                # No connect-time ovos.session.sync request: see
+                # MessageBusClient.on_open for the clauses, and for what the
+                # stamped carrier did to an orchestrator's default session.
                 self._listen_task = asyncio.ensure_future(self._recv_loop())
                 return
             except (ConnectionRefusedError, OSError) as e:
@@ -313,7 +326,14 @@ class AsyncMessageBusClient:
             self.emitter.emit("close")
 
     async def _on_message(self, raw: str):
-        parsed = Message.deserialize(raw)
+        raw = _as_text(raw)
+        if raw is None:
+            return
+        try:
+            parsed = Message.deserialize(raw)
+        except MalformedMessage as e:
+            LOG.warning("discarding malformed bus message: %s", e)
+            return
         # see MessageBusClient._take_inbound_session -- the §5.1 arrival fold
         # is orchestrator-intake-only; this client only tracks named sessions.
         try:
@@ -334,6 +354,18 @@ class AsyncMessageBusClient:
         # descendant frame.
         is_intent_twin = parsed.context.pop(INTENT_COMPAT_TWIN_KEY, False)
         is_namespace_twin = parsed.context.pop(NAMESPACE_COMPAT_TWIN_KEY, False)
+        # see MessageBusClient.on_message: the marker is believed only when a
+        # canonical frame for this exact twin was seen. A legacy subscriber's
+        # reply inherits the marker through OVOS-MSG-1 §5.2 and is nobody's
+        # duplicate, so suppressing it loses the only copy of that event.
+        if is_namespace_twin and not twin_witness_book(self).is_real_twin(parsed):
+            LOG.debug(
+                f"{parsed.msg_type} carries the namespace twin marker but no "
+                f"canonical frame for it was seen; it was inherited, "
+                f"delivering the frame")
+            is_namespace_twin = False
+        elif not is_namespace_twin:
+            twin_witness_book(self).witness(self._translator, parsed)
         # one logical dispatch yields one firehose event -- see
         # MessageBusClient.on_message for why each marker gates it
         if not is_namespace_twin and not is_intent_twin:
@@ -345,7 +377,7 @@ class AsyncMessageBusClient:
             for topic in self._translator.counterpart_topics(parsed.msg_type):
                 translated = self._translator.translate_payload(
                     from_topic=parsed.msg_type, to_topic=topic, data=parsed.data)
-                self.emitter.emit(topic, parsed.forward(topic, translated))
+                self.emitter.emit(topic, _verbatim_copy(parsed, topic, translated))
         self._modernize_intent_topic(parsed, is_twin=is_intent_twin)
 
     def _modernize_intent_topic(self, message: Message, is_twin: bool = False):
@@ -499,17 +531,92 @@ class AsyncMessageBusClient:
     # Event registration (synchronous — mirrors MessageBusClient)
     # ------------------------------------------------------------------
 
+    def _mirror_guard_for(self, event_name: str, func: Callable) -> Callable | None:
+        """The mirror guard a registration on ``event_name`` must wrap with.
+
+        Same scopes as ``MessageBusClient._mirror_guard_for``: per handler for
+        a migrated topic, per topic pair for an intent topic and its
+        ``.intent``-suffixed spelling, none for any other topic.
+        """
+        counterpart = intent_topic_counterpart(event_name)
+        if counterpart is not None:
+            return self._intent_pair_guards.setdefault(
+                frozenset({event_name, counterpart}),
+                self._translator.new_mirror_guard())
+        if self._translator.is_migrated(event_name):
+            return self._handler_guards.setdefault(
+                func, self._translator.new_mirror_guard())
+        return None
+
+    def _register(self, register: Callable, event_name: str, func: Callable,
+                  once: bool):
+        """Register ``func`` behind its mirror guard, if the topic needs one.
+
+        Re-registering the same (event_name, func) pair reuses the wrapper, so
+        the emitter sees one listener, as it does for a bare function.
+        """
+        guard = self._mirror_guard_for(event_name, func)
+        if guard is None:
+            register(event_name, func)
+            return
+        for ev, wrapped in self._dedup_registrations.get(func, []):
+            if ev == event_name:
+                register(event_name, wrapped)
+                return
+
+        def wrapped(message=None):
+            if once:
+                # the emitter drops a fired once() listener by itself
+                self._forget_dedup_entry(func, event_name, wrapped)
+            if guard(message):
+                return
+            return func(message)
+
+        register(event_name, wrapped)
+        self._dedup_registrations.setdefault(func, []).append((event_name, wrapped))
+
     def on(self, event_name: str, func: Callable):
-        self.emitter.on(event_name, func)
+        self._register(self.emitter.on, event_name, func, once=False)
 
     def once(self, event_name: str, func: Callable):
-        self.emitter.once(event_name, func)
+        self._register(self.emitter.once, event_name, func, once=True)
+
+    def _forget_dedup_entry(self, func: Callable, event_name: str, wrapped: Callable):
+        regs = self._dedup_registrations.get(func)
+        if not regs or (event_name, wrapped) not in regs:
+            return
+        regs.remove((event_name, wrapped))
+        if not regs:
+            self._dedup_registrations.pop(func, None)
+            self._handler_guards.pop(func, None)
+        self._release_intent_pair_guard(event_name)
+
+    def _release_intent_pair_guard(self, event_name: str):
+        """Drop the pair guard once nothing is registered on either spelling."""
+        counterpart = intent_topic_counterpart(event_name)
+        if counterpart is None:
+            return
+        pair_key = frozenset({event_name, counterpart})
+        for regs in self._dedup_registrations.values():
+            if any(ev in pair_key for ev, _ in regs):
+                return
+        self._intent_pair_guards.pop(pair_key, None)
 
     def remove(self, event_name: str, func: Callable):
         try:
-            self.emitter.remove_listener(event_name, func)
+            registered = [r for r in self._dedup_registrations.get(func, [])
+                          if r[0] == event_name]
+            if registered:
+                for _, wrapped in registered:
+                    self.emitter.remove_listener(event_name, wrapped)
+                    self._forget_dedup_entry(func, event_name, wrapped)
+            else:
+                self.emitter.remove_listener(event_name, func)
         except (ValueError, KeyError):
             LOG.warning("Failed to remove listener %s: %s", event_name, func)
 
     def remove_all_listeners(self, event_name: str):
         self.emitter.remove_all_listeners(event_name)
+        for func, regs in list(self._dedup_registrations.items()):
+            for ev, wrapped in [r for r in regs if r[0] == event_name]:
+                self._forget_dedup_entry(func, ev, wrapped)

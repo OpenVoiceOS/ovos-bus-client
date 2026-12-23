@@ -16,6 +16,7 @@
 Tools and constructs that are useful together with the messagebus.
 """
 from ovos_utils import json_loads
+from ovos_utils.log import LOG
 
 from ovos_config.config import read_mycroft_config
 from ovos_utils.json_helper import merge_dict
@@ -37,7 +38,18 @@ def get_message_lang(message=None):
     if not message:
         return None
     # old style lang param
-    lang = message.data.get("lang") or message.context.get("lang")
+    lang = None
+    for where, candidate in (("data", message.data.get("lang")),
+                             ("context", message.context.get("lang"))):
+        if candidate and not isinstance(candidate, str):
+            # OVOS-PIPELINE-1 §9.1 declares `lang` a string. A value of
+            # another type is treated as absent, never coerced with str().
+            LOG.warning(f"ignoring non-string {where} 'lang' on "
+                        f"'{message.msg_type}': {type(candidate).__name__}")
+            continue
+        if candidate:
+            lang = candidate
+            break
     if lang:
         return standardize_lang(lang)
 

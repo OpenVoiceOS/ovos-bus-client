@@ -68,6 +68,8 @@ bus.remove(event_name, handler)    # unregister
 bus.remove_all_listeners(event_name)
 ```
 
+These methods and `on_collect` are safe to call from any thread, and from inside a handler. One lock serialises them. Message dispatch does not take that lock, so a registration does not wait for a running handler.
+
 Handlers are plain callables that take a single `Message` argument
 (`client.py:300-356`). They run on the bus thread; long blocking work in a
 handler blocks the bus loop — spin up a worker thread for anything heavy.
@@ -137,18 +139,37 @@ details and the multi-handler `collect_responses` flow.
 | Call | Effect |
 |---|---|
 | `bus.close()` | Initiate disconnect; safe to call multiple times (`client.py:365`). |
-| Socket dropped by server | `on_close` clears `connected_event`. `run_forever` returns. |
-| `on_error` | Closes the client, waits, and reconnects itself (see below). |
+| Connection closed by the server | `on_close` clears `connected_event`, emits `close` and schedules a reconnect (see below). |
+| `on_error` | Clears `connected_event`, closes the client and schedules a reconnect (see below). |
 
-`MessageBusClient` auto-reconnects on any socket error (`client.py:202-246`,
-`on_error`): it closes the client, sleeps `self.retry` seconds, then calls
-`create_client()` again. The retry delay starts at 5 seconds, doubles on each
-further failure up to a 60-second cap, and resets to 5 seconds after a
-successful reconnect. You do not need to wrap construction in your own retry
-loop for this. See the manual's
+`MessageBusClient` auto-reconnects on any socket error (`on_error`) and when
+the server closes the connection with a close frame (`on_close`). Only
+`bus.close()` stops it. The
+reconnect itself runs in `run_forever()`'s loop, on the receive thread, once
+the failed websocket has unwound: the loop waits out the backoff, emits
+`reconnecting`, then calls `create_client()` and runs the new websocket at
+the same stack depth as the first one, however many attempts it takes. The
+wait starts at `RECONNECT_INITIAL_S` (5 seconds), doubles on each further
+failure up to `RECONNECT_MAX_S` (60 seconds), carries `RECONNECT_JITTER`
+(20 %) of random spread so clients that lost the bus together do not retry
+in lockstep, and resets after a successful reconnect. All three are class
+attributes, so an embedder can tune them for its deployment (`MessageBusClient.RECONNECT_MAX_S = 15`).
+`close()` interrupts the wait. You do not need to wrap construction in your
+own retry loop for this. See the manual's
 [Bus Service: reconnect behavior](https://openvoiceos.github.io/beta-technical-manual/bus-service/#bus-restart-reconnect-behavior)
 for the full backoff details, including what happens to in-flight calls and
 messages sent during an outage.
+
+Socket-level failures are routine during an outage and are logged as a single
+warning line, without a traceback and without an `error` event:
+`ECONNREFUSED`, `ECONNRESET`, and every errno in `_TRANSPORT_ERRNOS` —
+`EPERM` and `EACCES` (what a Kubernetes service mesh such as Cilium answers
+while a Service has no ready endpoint), `EHOSTUNREACH`, `ENETUNREACH`,
+`ENETDOWN`, `EHOSTDOWN`, `ETIMEDOUT`, `EPIPE`, `ENOTCONN`, `EBADF`,
+`ECONNABORTED`, `EADDRNOTAVAIL` — plus DNS failures and websocket timeouts.
+Any other exception reaching `on_error` keeps its traceback and is delivered
+as an `error` event before the reconnect.
+Every disconnect also delivers a `close` event, before `reconnecting`.
 
 ## `GUIWebsocketClient` — `client.py:380`
 
@@ -156,6 +177,12 @@ A specialised `MessageBusClient` that talks to the **GUI** bus rather than the
 core bus. It deals in `GUIMessage` objects rather than `Message`, and the
 default port is different (typically 18181). Used by `GUIInterface` —
 applications generally do not instantiate it directly.
+
+A frame that is not a JSON object with a `type` key is discarded with a
+warning, and the connection stays open. `GUIMessage.deserialize` raises
+`MalformedMessage` for such a frame. A frame that the deprecated transport
+encryption refuses (see the next section) is not covered: its error comes
+before the parse.
 
 ## Deprecated transport-edge encryption
 

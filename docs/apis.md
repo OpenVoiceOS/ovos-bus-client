@@ -44,6 +44,11 @@ clients; you don't call a "sync" function (`gui.py:249`).
 reloaded (`gui.py:134`). `setup_default_handlers()` registers the standard
 event names the OVOS skill base class expects (`gui.py:199`).
 
+`release()` clears the values and closes the skill's screen. It acts on the
+session of the message that the skill handles, so a release for a satellite
+does not close the screen of the local device. Without a handled message, it
+acts on the session of the bus client.
+
 ## `OCPInterface` — `ovos_bus_client/apis/ocp.py:303`
 
 The OCP (OVOS Common Playback) media-player control API. Queue tracks, play,
@@ -63,7 +68,7 @@ Methods (all on `OCPInterface`):
 |---|---|
 | `queue(tracks, source_message=None)` | Append tracks to the queue (`ocp.py:343`). |
 | `populate_search_results(tracks, ...)` | Push search results into the OCP UI (`ocp.py:355`). |
-| `play(tracks, utterance=None, source_message=None)` | Start playback (`ocp.py:371`). |
+| `play(tracks, utterance=None, source_message=None, *, disambiguation=None)` | Start playback (`ocp.py:371`). `disambiguation` is the full result set that `tracks` comes from; the player keeps it for a later "play something else" (OVOS-OCP-1 §4.2.1). |
 | `stop()`, `next()`, `prev()`, `pause()`, `resume()` | Standard transport. |
 
 ### Classic audio service interface
