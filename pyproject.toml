@@ -21,7 +21,7 @@ classifiers = [
 dependencies = [
     "ovos-config>=1.0.0",
     "ovos-utils>=0.15.19a1",  # reads language tags without langcodes
-    "ovos-spec-tools>=1.12.0a1",  # FALLBACK-1 twins in MIGRATION_MAP; OVOS-SESSION-1 §3.5 `location` registered field
+    "ovos-spec-tools>=1.17.0a1",  # language tags without langcodes; FALLBACK-1 twins in MIGRATION_MAP; OVOS-SESSION-1 §3.5 `location` registered field
     "websocket-client>=0.54.0",
     "pyee>=8.1.0,<14.0.0",
 ]
