@@ -16,10 +16,7 @@ def _make_query():
     from ovos_bus_client.apis.ocp import OCPQuery
     from ovos_utils.ocp import MediaType
     bus = MagicMock()
-    # is_gui_running / is_gui_connected called inside reset(); patch to False
-    with patch("ovos_bus_client.apis.ocp.is_gui_running", return_value=False), \
-         patch("ovos_bus_client.apis.ocp.is_gui_connected", return_value=False):
-        q = OCPQuery("play music", bus, media_type=MediaType.GENERIC)
+    q = OCPQuery("play music", bus, media_type=MediaType.GENERIC)
     return q, bus
 
 
@@ -175,10 +172,8 @@ class TestParallelQueries(TestCase):
         self.b = self._query("play rock")
 
     def _query(self, phrase):
-        with patch("ovos_bus_client.apis.ocp.is_gui_running", return_value=False), \
-             patch("ovos_bus_client.apis.ocp.is_gui_connected", return_value=False):
-            return OCPQuery(phrase, self.bus, media_type=MediaType.MUSIC,
-                            config={"max_timeout": 10})
+        return OCPQuery(phrase, self.bus, media_type=MediaType.MUSIC,
+                        config={"max_timeout": 10})
 
     def _send(self, query, skill_id=None):
         query.send(skill_id=skill_id, source_message=Message("recognizer_loop:utterance"))

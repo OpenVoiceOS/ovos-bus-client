@@ -9,6 +9,13 @@ This file resets at the next stable release. At that point its contents
 become upgrade notes for the `1.5.0 -> next-stable` jump, and a new, empty
 quirks log starts.
 
+## 2.12.7a4
+
+`OCPQuery` does not ask for the GUI status, so a search on a device with no
+GUI service starts at once and not after 3 seconds. The attribute `has_gui`
+is gone. The end of a search does not end a later search of the same
+`OCPQuery`.
+
 ## 2.11.29a2
 
 `MessageBusClient` reconnects after the server closes the connection with a
