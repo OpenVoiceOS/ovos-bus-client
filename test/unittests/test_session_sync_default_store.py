@@ -27,12 +27,11 @@ def store():
     SessionManager.bus = bus
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-bus-client#500")
 @pytest.mark.parametrize("data, context", [
     ({}, {"session": PUSHED}),
     ({"session": PUSHED}, {}),
-], ids=["context", "data"])
+    ({"session": {k: v for k, v in PUSHED.items() if k != "session_id"}}, {}),
+], ids=["context", "data", "no-id"])
 def test_session_sync_leaves_the_default_session_alone(store, data, context):
     SessionManager.handle_session_sync(
         Message("ovos.session.sync", data, context))

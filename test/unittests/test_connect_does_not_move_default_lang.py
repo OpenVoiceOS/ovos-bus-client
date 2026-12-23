@@ -18,12 +18,6 @@ OVOS-SESSION-2 §2.7 rules the request out and supplies the replacement:
     Each derives its initial view of that session from the deployment
     configuration ... no handshake, bootstrap request, or announcement is
     needed to make them agree.
-
-The handler is NOT the defect and is not changed: §5.1 fixes the merge as "a
-property of the pathway, fixed here, never of the producer's intent", so an
-orchestrator that skipped a client's ``lang`` would be disobeying §5.1 to
-correct an emitter (architecture ruling,
-knowledge/wiki/audits/architecture/T-6516-session-2-default-lang.md).
 """
 import unittest
 from unittest.mock import MagicMock
@@ -82,16 +76,6 @@ class TestConnectDoesNotMoveTheDefaultLang(unittest.TestCase):
                 Message.deserialize(call[0][0]))
 
         self.assertEqual(SessionManager.get_default_session().lang, "nl-NL")
-
-    def test_the_control_the_handler_still_folds_a_declared_session(self):
-        """The negative control, so the test above cannot pass by the handler
-        having been broken: a DECLARED default session still lands, which is
-        how the orchestrator's own broadcast works (§5.1)."""
-        snap = Session("default")
-        snap.lang = "pt-PT"
-        SessionManager.handle_session_sync(
-            Message("ovos.session.sync", {"session": snap.serialize()}))
-        self.assertEqual(SessionManager.get_default_session().lang, "pt-PT")
 
     def test_a_reconnect_does_not_move_it_either(self):
         """The reporter's trigger was a media request, which is when a

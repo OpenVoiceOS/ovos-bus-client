@@ -54,8 +54,8 @@ keeps the deletion visible in every serialized snapshot of the session until it 
 applied.
 
 A tombstone is never *live* (§2): CONTEXT-1 gating, §7 slot fill, and the legacy
-frame-stack projection all treat it as absent, the receiving `ovos.session.sync`
-merge deletes the key, and the orchestrator's §4 pre-match prune reaps it locally.
+frame-stack projection all treat it as absent, the deprecated `ovos.session.sync`
+merge deletes the key on a named session that the process holds, and the orchestrator's §4 pre-match prune reaps it locally.
 Consequence for readers: test an entry for **liveness** (`ovos_spec_tools.context.is_live`)
 or truthiness, never bare key membership — `"person" in session.intent_context` is
 `True` while a removal is still propagating.
@@ -110,7 +110,17 @@ SessionManager.update(sess)
 
 ### Bus synchronisation
 
-`SessionManager.connect_to_bus(bus)` — `ovos_bus_client/session.py:583` — registers listeners for `recognizer_loop:*` and `ovos.session.*` events and immediately pushes the current default session to `ovos-core` via `ovos.session.update_default`.
+`SessionManager.connect_to_bus(bus)` registers listeners for the `recognizer_loop:*` audio state events and for the deprecated `ovos.session.sync` topic. It sends nothing.
+
+Both session topics are deprecated and will be removed in `ovos-bus-client` 3.0.0. Do not send them. To give a session to another component, put it in `message.context["session"]` of the message that you send.
+
+`ovos.session.sync` does not change the default session of the process that receives it. The handler reads the session from `message.data["session"]`, else from `message.context["session"]`:
+
+- The default session is ignored, and there is no answer. This includes the request that `ovos-bus-client` 1.x sends when it connects, because `emit` adds the session of the client. That client keeps the default session from its own configuration.
+- A named session (an id other than `"default"`) changes only the `intent_context` of a session with that id that the process holds.
+- With no session in the message, the process answers with `ovos.session.update_default`, which carries its own default session. `emit` always adds a session, so only a sender that does not use it can make this request.
+
+`ovos.session.update_default` replaces the default session of each bus client that receives it.
 
 ## Usage pattern for chat agents and HiveMind agents
 
