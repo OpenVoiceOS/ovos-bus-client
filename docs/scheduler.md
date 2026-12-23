@@ -199,8 +199,16 @@ the due of each fired occurrence is written immediately after that event and
 before the next one leaves, so a crash leaves either the old state or the new
 one. Delivery is therefore at least once: a kill in the window between an
 event reaching the bus and its due reaching the store repeats that one
-occurrence on the next start, and nothing earlier. Handlers for a schedule
-that matters should be idempotent on the pair (id, due).
+occurrence on the next start, and nothing earlier.
+
+The client drops that repeat: a handler given to `schedule` runs once for
+each pair (id, due). The client keeps this record in memory, for as long as
+the component runs and until the schedule is cancelled. `ovos-core` runs the
+scheduler and its skills in one process by default, so a crash of that process
+loses the record too. If the effect of a handler must not happen twice across
+such a crash, store `message.context["scheduler"]["due"]` with that effect and
+compare it on the next fire. A handler that you subscribe to the event
+yourself, without the client, must always do this.
 
 A store left in the configuration directory by an older release is copied to
 the state directory on first start. The original is left where it is, so a
