@@ -156,7 +156,7 @@ in lockstep, and resets after a successful reconnect. All three are class
 attributes, so an embedder can tune them for its deployment (`MessageBusClient.RECONNECT_MAX_S = 15`).
 `close()` interrupts the wait. You do not need to wrap construction in your
 own retry loop for this. See the manual's
-[Bus Service: reconnect behavior](https://tigregotico.github.io/ovos-technical-manual/bus-service/#bus-restart-reconnect-behavior)
+[Bus Service: reconnect behavior](https://openvoiceos.github.io/beta-technical-manual/bus-service/#bus-restart-reconnect-behavior)
 for the full backoff details, including what happens to in-flight calls and
 messages sent during an outage.
 
