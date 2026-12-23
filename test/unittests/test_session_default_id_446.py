@@ -49,12 +49,6 @@ class TestInboundWithoutId(unittest.TestCase):
         self.default = SessionManager.get_default_session()
         self.default.lang = "en-US"
 
-    def test_session_sync_folds_into_default(self):
-        SessionManager.handle_session_sync(
-            Message("ovos.session.sync", {"session": {"lang": "xx-XX"}}))
-        self.assertEqual(SessionManager.get_default_session().lang, "xx-XX")
-        self.assertEqual(list(SessionManager.sessions), ["default"])
-
     def test_default_session_update_folds_into_default(self):
         message = Message("ovos.session.update_default",
                           {"session_data": {"lang": "xx-XX"}})

@@ -94,7 +94,7 @@ await bus.close()
 
 `connect()` starts an internal `asyncio.Task` that reads from the WebSocket indefinitely. There is no `run_forever()` or `run_in_thread()` — the receive loop runs as a cooperative coroutine inside your existing event loop.
 
-On connection, `ovos.session.sync` is automatically emitted to synchronise the default session state with `ovos-core`.
+`connect()` sends no message on the bus. The default session comes from the local configuration.
 
 ### Reconnection
 

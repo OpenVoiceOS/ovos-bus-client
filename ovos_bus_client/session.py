@@ -16,7 +16,6 @@ from ovos_spec_tools.session import (Session as _SpecSession,
                                      DEFAULT_CONVERSE_HANDLERS_CAP,
                                      DEFAULT_SESSION_ID,
                                      MalformedSession,
-                                     parse_session_payload,
                                      SESSION1_REGISTERED_FIELDS,
                                      resolve_session_id)
 from ovos_bus_client.message import dig_for_message, Message
@@ -1849,8 +1848,10 @@ class _BusSessionManagerMixin:
         none). The session is read from ``message.data["session"]``, else
         from ``message.context["session"]``:
 
-        - a **default** session (no id, or ``"default"``) is folded onto the
-          default session field by field, as the intake fold does;
+        - a **default** session (no id, or ``"default"``) is ignored. An
+          ``ovos-bus-client`` 1.x stamps its own default session on the
+          request that it sends on connect, and no topic pushes a session
+          (OVOS-SESSION-2 §2.7);
         - a **named** session that this process holds (:meth:`held_session`)
           gets the OVOS-CONTEXT-1 §5.3 ``intent_context`` merge, in place. A
           named session it does not hold is ignored (§2.2);
@@ -1873,8 +1874,8 @@ class _BusSessionManagerMixin:
                 LOG.warning(f"ignoring malformed ovos.session.sync payload: {e}")
                 inbound = None
             if inbound and inbound.session_id == DEFAULT_SESSION_ID:
-                cls._merge_into_default(parse_session_payload(raw))
-                LOG.debug("merged ovos.session.sync default-session payload")
+                LOG.debug("ignoring the default session carried by "
+                          "ovos.session.sync")
                 return
             if inbound:
                 sess = cls.held_session(inbound.session_id)
