@@ -143,6 +143,15 @@ class TestValidationAndAnswers(SchedulerTestCase):
             data={"blob": "x" * (MAX_DATA_BYTES + 100)})
         self.assertEqual(answer.data["error"], "payload_too_large")
 
+    def test_a_large_context_does_not_count_against_the_data_cap(self):
+        """The cap applies to `data` only; the request context is stored
+        and replayed unchanged, whatever its size (ovos-bus-client#475)."""
+        answer = self.schedule(
+            {"big": "x" * 17000},
+            data={"k": 1},
+            at=iso(datetime.now(timezone.utc) + timedelta(hours=1)))
+        self.assertTrue(answer.data["ok"], answer.data)
+
     def test_the_cap_counts_utf8_bytes_not_escapes(self):
         """The cap measures compact UTF-8 JSON, so a payload of non-ASCII
         text within 16384 UTF-8 bytes is accepted (ovos-bus-client#474)."""

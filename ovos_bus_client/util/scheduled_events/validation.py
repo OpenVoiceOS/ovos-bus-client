@@ -123,22 +123,16 @@ def _validated_context(context) -> dict:
     §3.5 forbids adding to it, removing from it or rewriting it, and the
     caller takes it from the request message rather than from the request
     body, so a component can only schedule a fire into a context it reached
-    the scheduler from. Nothing here reads it; it is only checked for shape
-    and for size, which it shares with the payload because it is stored and
-    replayed exactly as the payload is.
+    the scheduler from. The §3.1 cap applies to `data`, not to this context.
     """
     if context is None:
         return {}
     if not isinstance(context, dict):
         raise ScheduleError("invalid_record", "context must be an object")
     try:
-        size = len(json.dumps(context, separators=(",", ":")).encode("utf-8"))
+        json.dumps(context)
     except (TypeError, ValueError):
         raise ScheduleError("invalid_record", "context is not JSON serializable")
-    if size > MAX_DATA_BYTES:
-        raise ScheduleError("payload_too_large",
-                            f"context is {size} bytes, the limit is "
-                            f"{MAX_DATA_BYTES}")
     return context
 
 
