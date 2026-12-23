@@ -40,7 +40,7 @@ network interface.
 
 - Use `uv`, never `pip`, for installing and resolving dependencies.
 - Pin floors only, and always allow prereleases: `>=X.Y.Za1`, matching the
-  existing `ovos-spec-tools[langcodes]>=1.7.0a1` style in `pyproject.toml`.
+  existing `ovos-spec-tools>=1.12.0a1` style in `pyproject.toml`.
 
 - All dependency and metadata declarations live in `pyproject.toml`.
 - Never install a dependency from a git URL. Publish an alpha to PyPI and
