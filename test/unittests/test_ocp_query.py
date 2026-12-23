@@ -4,6 +4,7 @@ import unittest
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
+import pytest
 from ovos_utils.fakebus import FakeBus
 from ovos_utils.ocp import MediaType
 
@@ -229,6 +230,16 @@ class TestParallelQueries(TestCase):
         self._end()
         self._answer("play jazz")
         self.assertFalse(self.a.searching)
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError,
+                       reason="https://github.com/OpenVoiceOS/ovos-bus-client/issues/495")
+    def test_an_earlier_search_of_a_skill_does_not_end_a_later_query(self):
+        self._start()  # for the query of someone else, before A
+        self._send(self.a)
+        self._start()
+        self._answer("play jazz", "jazz1.mp3")
+        self._end()  # the end of the earlier search
+        self.assertTrue(self.a.searching, "the end of the earlier search ended A")
 
     def test_a_query_leaves_the_listeners_of_others(self):
         topics = ("ovos.common_play.skill.search_start",
