@@ -38,6 +38,20 @@ construct one explicitly with your `skill_id` and a `MessageBusClient`.
 `gui["key"] = value` automatically pushes the change to all connected GUI
 clients; you don't call a "sync" function (`gui.py:249`).
 
+### Sessions
+
+Values and pages belong to one session: the session of the message that the
+skill handles. Two satellites that use one skill at the same time each get
+their own `gui["key"]`, `gui.pages` and `gui.page`. A handler needs no code for
+this. Without a handled message (in `initialize()` or in a new thread), the
+interface uses the session of the bus client, which is `default` on the device.
+A remote session never sees values that were set there, so set the values of a
+page in the handler that shows it.
+
+`clear()` and `release()` drop the values of the session. The interface also
+drops a remote session that it did not use for one hour, and keeps at most the
+last 100 remote sessions. The session of the bus client does not expire.
+
 ### Lifecycle
 
 `set_bus(bus)` rebinds the interface to a different bus, e.g. when a skill is

@@ -3,8 +3,12 @@ import mimetypes
 import os
 import shutil
 import stat
+import sys
 import tempfile
+from collections import OrderedDict
 from os.path import splitext, isfile
+from threading import Lock, Timer
+from time import monotonic
 from typing import List, Union, Optional, Callable
 
 from ovos_config import Configuration
@@ -13,7 +17,14 @@ from ovos_utils.gui import can_use_gui
 from ovos_utils.log import LOG
 
 from ovos_bus_client.message import Message, dig_for_message
+from ovos_bus_client.session import DEFAULT_SESSION_ID
 from ovos_bus_client.util import get_mycroft_bus
+
+#: No message says that a session ended (OVOS-SESSION-2), so each interface
+#: drops the page data of a remote session after this many seconds without use,
+SESSION_DATA_TTL = 3600
+#: and keeps the data of this many remote sessions, the last used ones.
+MAX_REMOTE_SESSIONS = 100
 
 
 def extend_about_data(about_data: Union[list, dict],
@@ -69,6 +80,16 @@ class _GUIDict(dict):
             self.gui._sync_data()
 
 
+class _SessionPages:
+    """The page data and the pages of one session (OVOS-GUI-1 3.3)."""
+
+    def __init__(self):
+        self.data = {}  # synced to GUI for use by this skill's pages
+        self.pages = []
+        self.page_idx = -1
+        self.last_used = monotonic()
+
+
 class GUIInterface:
     """
     Interface to the Graphical User Interface, allows interaction with
@@ -81,6 +102,9 @@ class GUIInterface:
         self.gui.show_page('Weather')
     Then in the Weather.qml you'd access the temp via code such as:
         text: sessionData.time
+
+    Values and pages belong to the session of the message being handled. With
+    no such message they belong to the session of the bus client.
     """
 
     def __init__(self, skill_id: str, bus=None,
@@ -97,9 +121,10 @@ class GUIInterface:
         config = config or Configuration().get("gui", {})
         self.config = config
         self._bus = bus
-        self.__session_data = {}  # synced to GUI for use by this skill's pages
-        self._pages = []
-        self.current_page_idx = -1
+        self._own_pages = _SessionPages()  # of the session of the bus client
+        self._remote_pages = OrderedDict()  # session_id: _SessionPages, last used last
+        self._remote_lock = Lock()
+        self._expiry_timer = None
         self._skill_id = skill_id
         self.on_gui_changed_callback = None
         self._events = []
@@ -227,9 +252,10 @@ class GUIInterface:
         """
         Return the active GUI page name to show
         """
-        if not len(self._pages) or self.current_page_idx >= len(self._pages):
+        shown = self._session_pages()
+        if not shown.pages or shown.page_idx >= len(shown.pages):
             return None
-        return self._pages[self.current_page_idx]
+        return shown.pages[shown.page_idx]
 
     @property
     def connected(self) -> bool:
@@ -247,6 +273,25 @@ class GUIInterface:
         Get a list of the active page ID's managed by this interface
         """
         return self._pages
+
+    @property
+    def _pages(self) -> List[str]:
+        return self._session_pages().pages
+
+    @_pages.setter
+    def _pages(self, val: List[str]):
+        self._session_pages().pages = val
+
+    @property
+    def current_page_idx(self) -> int:
+        """
+        Index in `pages` of the active page, -1 when there is none
+        """
+        return self._session_pages().page_idx
+
+    @current_page_idx.setter
+    def current_page_idx(self, val: int):
+        self._session_pages().page_idx = val
 
     def build_message_type(self, event: str) -> str:
         """
@@ -295,6 +340,72 @@ class GUIInterface:
         self.on_gui_changed_callback = callback
 
     # internals
+    @staticmethod
+    def _handled_message() -> Optional[Message]:
+        """The message being handled by the caller of this interface.
+
+        The frames of this module do not count for the search depth. Otherwise
+        a nested call could miss the message that the outer call found, and
+        send the data of one session to another one.
+        """
+        inner = 0
+        frame = sys._getframe()
+        while frame is not None and frame.f_globals is globals():
+            inner += 1
+            frame = frame.f_back
+        return dig_for_message(inner + 10)
+
+    def _remote_session_id(self) -> Optional[str]:
+        """The session being handled, None for the session of the bus client."""
+        message = self._handled_message()
+        if message is None or "session" not in message.context:
+            return None  # the bus client stamps its own session
+        session_id = (message.context["session"] or {}).get("session_id") or DEFAULT_SESSION_ID
+        own_id = getattr(self.bus, "session_id", DEFAULT_SESSION_ID)
+        return None if session_id == own_id else session_id
+
+    def _session_pages(self) -> _SessionPages:
+        """The page data and the pages of the session being handled."""
+        session_id = self._remote_session_id()
+        if session_id is None:
+            return self._own_pages
+        with self._remote_lock:
+            if session_id not in self._remote_pages:
+                self._remote_pages[session_id] = _SessionPages()
+                if len(self._remote_pages) > MAX_REMOTE_SESSIONS:
+                    self._remote_pages.popitem(last=False)
+                if self._expiry_timer is None:
+                    self._start_expiry_timer(SESSION_DATA_TTL)
+            pages = self._remote_pages[session_id]
+            pages.last_used = monotonic()
+            self._remote_pages.move_to_end(session_id)
+            return pages
+
+    def _start_expiry_timer(self, delay: float):
+        self._expiry_timer = Timer(delay, self._drop_unused_sessions)
+        self._expiry_timer.daemon = True
+        self._expiry_timer.start()
+
+    def _drop_unused_sessions(self):
+        with self._remote_lock:
+            self._expiry_timer = None
+            while self._remote_pages:
+                oldest = next(iter(self._remote_pages.values()))
+                delay = oldest.last_used + SESSION_DATA_TTL - monotonic()
+                if delay > 0:
+                    self._start_expiry_timer(delay)
+                    return
+                self._remote_pages.popitem(last=False)
+
+    def _reset_session_pages(self):
+        """Forget the page data and the pages of the session being handled."""
+        session_id = self._remote_session_id()
+        if session_id is None:
+            self._own_pages = _SessionPages()
+            return
+        with self._remote_lock:
+            self._remote_pages.pop(session_id, None)
+
     def _gui_message(self, msg_type: str, data: dict) -> Message:
         """A GUI Message of this namespace (OVOS-GUI-1 4.1).
 
@@ -307,7 +418,7 @@ class GUIInterface:
         service that predates GUI-1 (appendix/divergences 5.7). A GUI-1
         service reads the context and keeps ``__from`` out of session data.
         """
-        source = dig_for_message()
+        source = self._handled_message()
         message = source.forward(msg_type, data) if source else Message(msg_type, data)
         message.context["skill_id"] = self.skill_id
         message.data["__from"] = self.skill_id
@@ -330,11 +441,12 @@ class GUIInterface:
             return
         if not self.bus:
             raise RuntimeError("bus not set, did you call self.bind() ?")
-        self.bus.emit(self._gui_message("gui.value.set", self.__session_data.copy()))
+        self.bus.emit(self._gui_message("gui.value.set", self._session_pages().data.copy()))
 
     def __setitem__(self, key, value):
         """Implements set part of dict-like behaviour with named keys."""
-        old = self.__session_data.get(key)
+        data = self._session_pages().data
+        old = data.get(key)
         if old == value:  # no need to sync
             return
 
@@ -342,7 +454,7 @@ class GUIInterface:
         if isinstance(value, dict) and not isinstance(value, _GUIDict):
             value = _GUIDict(self, **value)
 
-        self.__session_data[key] = value
+        data[key] = value
 
         # emit notification (but not needed if page has not been shown yet)
         if self.page:
@@ -350,17 +462,17 @@ class GUIInterface:
 
     def __getitem__(self, key):
         """Implements get part of dict-like behaviour with named keys."""
-        return self.__session_data[key]
+        return self._session_pages().data[key]
 
     def get(self, *args, **kwargs):
         """Implements the get method for accessing dict keys."""
-        return self.__session_data.get(*args, **kwargs)
+        return self._session_pages().data.get(*args, **kwargs)
 
     def __contains__(self, key):
         """
         Implements the "in" operation.
         """
-        return self.__session_data.__contains__(key)
+        return key in self._session_pages().data
 
     def clear(self):
         """
@@ -369,9 +481,7 @@ class GUIInterface:
         This method does not close the GUI for a Skill. For this purpose see
         the `release` method.
         """
-        self.__session_data = {}
-        self._pages = []
-        self.current_page_idx = -1
+        self._reset_session_pages()
         if self.gui_disabled:
             return
         if not self.bus:
@@ -458,13 +568,14 @@ class GUIInterface:
         if remove_others:
             self.remove_all_pages(except_pages=page_names)
 
-        self._pages = page_names
-        self.current_page_idx = index
+        shown = self._session_pages()
+        shown.pages = page_names
+        shown.page_idx = index
 
         if self.gui_disabled:
             return
         # First sync any data...
-        data = self.__session_data.copy()
+        data = shown.data.copy()
         LOG.debug(f"Updating gui data: {data}")
         self.bus.emit(self._gui_message("gui.value.set", data))
 
@@ -919,3 +1030,9 @@ class GUIInterface:
             self.release()
             for event, handler in self._events:
                 self.bus.remove(event, handler)
+        self._own_pages = _SessionPages()
+        with self._remote_lock:
+            self._remote_pages.clear()
+            if self._expiry_timer is not None:
+                self._expiry_timer.cancel()
+                self._expiry_timer = None
