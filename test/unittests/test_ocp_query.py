@@ -16,10 +16,7 @@ def _make_query():
     from ovos_bus_client.apis.ocp import OCPQuery
     from ovos_utils.ocp import MediaType
     bus = MagicMock()
-    # is_gui_running / is_gui_connected called inside reset(); patch to False
-    with patch("ovos_bus_client.apis.ocp.is_gui_running", return_value=False), \
-         patch("ovos_bus_client.apis.ocp.is_gui_connected", return_value=False):
-        q = OCPQuery("play music", bus, media_type=MediaType.GENERIC)
+    q = OCPQuery("play music", bus, media_type=MediaType.GENERIC)
     return q, bus
 
 
@@ -30,6 +27,23 @@ class TestOCPQueryConstruction(TestCase):
         self.assertEqual(q.active_skills, {})
         self.assertFalse(q.searching)
         self.assertEqual(q.query_replies, [])
+
+
+class TestOCPQueryWithoutGui(TestCase):
+    """No GUI service answers on this bus."""
+
+    def setUp(self):
+        self.bus = FakeBus()
+        self.sent = []
+        self.bus.on("message", lambda m: self.sent.append(Message.deserialize(m).msg_type))
+
+    def test_a_query_does_not_wait_for_a_gui(self):
+        begin = time.monotonic()
+        q = OCPQuery("play jazz", self.bus, media_type=MediaType.MUSIC)
+        self.assertLess(time.monotonic() - begin, 1)
+        self.assertEqual(self.sent, [])
+        q.send(source_message=Message("recognizer_loop:utterance"))
+        self.assertEqual(self.sent, ["ovos.common_play.query"])
 
 
 class TestOCPQuerySend(TestCase):
@@ -158,10 +172,8 @@ class TestParallelQueries(TestCase):
         self.b = self._query("play rock")
 
     def _query(self, phrase):
-        with patch("ovos_bus_client.apis.ocp.is_gui_running", return_value=False), \
-             patch("ovos_bus_client.apis.ocp.is_gui_connected", return_value=False):
-            return OCPQuery(phrase, self.bus, media_type=MediaType.MUSIC,
-                            config={"max_timeout": 10})
+        return OCPQuery(phrase, self.bus, media_type=MediaType.MUSIC,
+                        config={"max_timeout": 10})
 
     def _send(self, query, skill_id=None):
         query.send(skill_id=skill_id, source_message=Message("recognizer_loop:utterance"))
@@ -240,6 +252,21 @@ class TestParallelQueries(TestCase):
         self._answer("play jazz", "jazz1.mp3")
         self._end()  # the end of the earlier search
         self.assertTrue(self.a.searching, "the end of the earlier search ended A")
+
+    def test_the_end_of_a_search_does_not_end_the_next_one(self):
+        """An answer and an end in two threads both finish the search. The
+        second one can wake after the query is sent again."""
+        def send_again(seconds):
+            self.a.searching = False
+            self.a.remove_events()
+            self._send(self.a)
+
+        self._send(self.a)
+        self._start()
+        self._answer("play jazz")
+        with patch("ovos_bus_client.apis.ocp.time.sleep", side_effect=send_again):
+            self._end()
+        self.assertTrue(self.a.searching, "the first search ended the second one")
 
     def test_a_query_leaves_the_listeners_of_others(self):
         topics = ("ovos.common_play.skill.search_start",

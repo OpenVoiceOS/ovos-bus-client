@@ -19,7 +19,6 @@ from os.path import abspath
 from threading import Lock
 from typing import List, Union, Optional
 
-from ovos_utils.gui import is_gui_connected, is_gui_running
 from ovos_utils.log import LOG, deprecated
 
 from ovos_bus_client.message import Message
@@ -556,20 +555,12 @@ class OCPQuery:
         self.reset()
 
     def reset(self):
-        try:
-            from ovos_utils.ocp import PlaybackMode
-        except ImportError as e:
-            raise RuntimeError("This method requires ovos-utils ~=0.1") from e
         self.active_skills_lock = Lock()
         self._clear_progress()
         self.query_replies = []
         self.searching = False
         self.search_start = 0
         self.query_timeouts = self.config.get("min_timeout", 5)
-        if self.config.get("playback_mode") in [PlaybackMode.AUDIO_ONLY]:
-            self.has_gui = False
-        else:
-            self.has_gui = is_gui_running() or is_gui_connected(self.bus)
 
     def _clear_progress(self, skill_id: Optional[str] = None):
         """Forget what the skills did. ``skill_id`` names the one skill that is
@@ -723,6 +714,7 @@ class OCPQuery:
                 return
             self._done.add(skill_id)
             self.active_skills.pop(skill_id, None)
+            active_skills = self.active_skills
 
         # if this was the last skill end searching period
         time.sleep(0.5)
@@ -731,7 +723,10 @@ class OCPQuery:
         # acknowledge search is starting, this gives more than enough time
         # for self.active_skills to be populated, a better approach should
         # be employed but this works fine for now
-        if not self.active_skills and self.searching:
+        # send() replaces active_skills: a search that starts during the sleep
+        # goes on
+        if (self.active_skills is active_skills and not active_skills
+                and self.searching):
             LOG.info("Received search responses from all skills!")
             self.searching = False
 
