@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.12.7a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.7a2) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.7a1...2.12.7a2)
+
+**Merged pull requests:**
+
+- test: an earlier search of a skill ends a later OCPQuery [\#496](https://github.com/OpenVoiceOS/ovos-bus-client/pull/496) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.12.7a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.7a1) (2026-12-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.6a1...2.12.7a1)
@@ -319,10 +327,6 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.19a1...2.11.20a1)
 
-**Merged pull requests:**
-
-- fix: a non-string lang on the wire no longer raises in get\_message\_lang [\#360](https://github.com/OpenVoiceOS/ovos-bus-client/pull/360) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [2.11.19a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.19a1) (2026-09-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.18a1...2.11.19a1)
@@ -366,10 +370,6 @@
 ## [2.11.15a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.15a2) (2026-09-11)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.15a1...2.11.15a2)
-
-**Merged pull requests:**
-
-- fix: reconnect from run\_forever\(\)'s loop instead of recursing from on\_error\(\) [\#357](https://github.com/OpenVoiceOS/ovos-bus-client/pull/357) ([goldyfruit](https://github.com/goldyfruit))
 
 ## [2.11.15a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.15a1) (2026-09-08)
 
