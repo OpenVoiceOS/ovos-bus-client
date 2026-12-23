@@ -12,6 +12,7 @@
 #
 import warnings
 import time
+from collections import Counter
 from datetime import timedelta
 from functools import wraps
 from os.path import abspath
@@ -559,8 +560,8 @@ class OCPQuery:
             from ovos_utils.ocp import PlaybackMode
         except ImportError as e:
             raise RuntimeError("This method requires ovos-utils ~=0.1") from e
-        self.active_skills = {}
         self.active_skills_lock = Lock()
+        self._clear_progress()
         self.query_replies = []
         self.searching = False
         self.search_start = 0
@@ -570,8 +571,22 @@ class OCPQuery:
         else:
             self.has_gui = is_gui_running() or is_gui_connected(self.bus)
 
+    def _clear_progress(self, skill_id: Optional[str] = None):
+        """Forget what the skills did. ``skill_id`` names the one skill that is
+        asked, None means that every skill is."""
+        self._asked_skill = skill_id
+        self.active_skills = {}
+        # search_start and search_end name a skill and no query, so every query
+        # on the bus sees all of them. They are counted for each skill, and only
+        # an answer to this phrase makes the skill count as done.
+        self._starts = Counter()
+        self._ends = Counter()
+        self._answered = set()
+        self._done = set()
+
     @_ensure_message_kwarg()
     def send(self, skill_id: str = None, source_message: Optional[Message] = None):
+        self._clear_progress(skill_id)
         self.query_replies = []
         self.query_timeouts = self.config.get("min_timeout", 5)
         self.search_start = time.time()
@@ -614,15 +629,18 @@ class OCPQuery:
 
     def remove_events(self):
         LOG.debug("Removing Search Bus Events")
-        self.bus.remove_all_listeners("ovos.common_play.skill.search_start")
-        self.bus.remove_all_listeners("ovos.common_play.skill.search_end")
-        self.bus.remove_all_listeners("ovos.common_play.query.response")
+        self.bus.remove("ovos.common_play.skill.search_start", self.handle_skill_search_start)
+        self.bus.remove("ovos.common_play.skill.search_end", self.handle_skill_search_end)
+        self.bus.remove("ovos.common_play.query.response", self.handle_skill_response)
 
     def handle_skill_search_start(self, message):
         skill_id = message.data["skill_id"]
+        if self._asked_skill not in (None, skill_id):
+            return  # it searches for another query
         LOG.debug(f"{message.data['skill_id']} is searching")
         with self.active_skills_lock:
-            if skill_id not in self.active_skills:
+            self._starts[skill_id] += 1
+            if skill_id not in self.active_skills and skill_id not in self._done:
                 self.active_skills[skill_id] = Lock()
 
     def handle_skill_response(self, message):
@@ -636,9 +654,8 @@ class OCPQuery:
 
         # in case this handler fires before the search start handler
         with self.active_skills_lock:
-            if skill_id not in self.active_skills:
-                self.active_skills[skill_id] = Lock()
-        with self.active_skills[skill_id]:
+            skill_lock = self.active_skills.setdefault(skill_id, Lock())
+        with skill_lock:
             if message.data.get("searching"):
                 # extend the timeout by N seconds
                 if timeout and self.config.get("allow_extensions", True):
@@ -657,7 +674,10 @@ class OCPQuery:
                 LOG.debug(f'got {len(res)} results from {skill_id}')
                 if res:
                     self.query_replies.append(message.data)
+                with self.active_skills_lock:
+                    self._answered.add(skill_id)
 
+                if res:
                     # abort searching if we gathered enough results
                     # TODO ensure we have a decent confidence match, if all matches
                     #  are < 50% conf extend timeout instead
@@ -685,13 +705,24 @@ class OCPQuery:
                                 self.searching = False
                                 return
 
+        # the bus runs handlers in threads, so the end can come before the answer
+        self._finish_skill(skill_id)
+
     def handle_skill_search_end(self, message):
         skill_id = message.data["skill_id"]
         LOG.debug(f"{message.data['skill_id']} finished search")
         with self.active_skills_lock:
-            if skill_id in self.active_skills:
-                with self.active_skills[skill_id]:
-                    del self.active_skills[skill_id]
+            self._ends[skill_id] += 1
+        self._finish_skill(skill_id)
+
+    def _finish_skill(self, skill_id: str):
+        """End the search when ``skill_id`` was the last skill still at work."""
+        with self.active_skills_lock:
+            if (skill_id not in self._answered or not self._ends[skill_id]
+                    or self._ends[skill_id] < self._starts[skill_id]):
+                return
+            self._done.add(skill_id)
+            self.active_skills.pop(skill_id, None)
 
         # if this was the last skill end searching period
         time.sleep(0.5)
