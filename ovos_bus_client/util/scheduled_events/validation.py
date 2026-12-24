@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ovos_spec_tools.message import is_valid_type
+
 from ovos_bus_client.util.scheduled_events.records import (
     MAX_DATA_BYTES, TIMING_FIELDS, WEEKDAYS, ScheduleError, format_instant,
     parse_instant, parse_wall_clock)
@@ -85,7 +87,8 @@ def _validated_event(event, skill_id: str, namespaced: bool) -> str:
     The ``<skill_id>.<name>`` shape makes a fired event attributable to its
     owner, and the ban on ``:`` keeps it clear of the dispatch shape of
     MSG-1 §2.1.1, so a schedule can never address another component's
-    registered handler.
+    registered handler. An event that breaks the type syntax of MSG-1 §2.1
+    could never be sent.
     """
     if not isinstance(event, str) or not event:
         raise ScheduleError("bad_event", "event is required")
@@ -93,11 +96,12 @@ def _validated_event(event, skill_id: str, namespaced: bool) -> str:
         return event
     prefix = f"{skill_id}."
     name = event[len(prefix):] if event.startswith(prefix) else ""
-    if not name or ":" in name:
+    if not name or ":" in name or not is_valid_type(event):
         raise ScheduleError(
             "bad_event",
             f"event must be <skill_id>.<name> for skill_id {skill_id}, with "
-            f"a non-empty name free of ':'; got {event}")
+            f"a non-empty name of ASCII letters, digits, '_', '-' and single "
+            f"'.'; got {event}")
     return event
 
 
