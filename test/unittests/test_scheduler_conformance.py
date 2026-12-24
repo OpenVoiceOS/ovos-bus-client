@@ -124,6 +124,15 @@ class TestValidationAndAnswers(SchedulerTestCase):
                                at=iso(datetime.now(timezone.utc)))
         self.assertEqual(answer.data["error"], "bad_event")
 
+    def test_an_event_that_is_no_message_type_is_rejected(self):
+        for name in ("abc@example.com", "every 2 hours", "a..b", "ä"):
+            with self.subTest(name=name):
+                answer = self.schedule(event=f"skill.a.{name}",
+                                       at=iso(datetime.now(timezone.utc)))
+                self.assertFalse(answer.data["ok"])
+                self.assertEqual(answer.data["error"], "bad_event")
+        self.assertEqual(self.service.schedules, {})
+
     def test_an_event_that_is_only_the_owner_is_rejected(self):
         answer = self.schedule(event="skill.a.",
                                at=iso(datetime.now(timezone.utc)))
@@ -766,6 +775,36 @@ class TestReplay(SchedulerTestCase):
         self.new_scheduler().replay()
         self.assertEqual(
             self.recorder.last(topics.SCHEDULER_READY).data["schedules"], 2)
+
+    def test_a_stored_event_that_cannot_be_sent_stops_no_other_schedule(self):
+        now = datetime.now(timezone.utc)
+        writer = ScheduledEventService(self.bus, store_path=self.store,
+                                       autostart=False)
+        for name, when, event in (
+                ("bad", now - timedelta(minutes=30), "skill.a.abc@example.com"),
+                ("late", now - timedelta(minutes=30), "skill.a.late"),
+                ("bad soon", now + timedelta(seconds=3), "skill.a.every 2 hours"),
+                ("soon", now + timedelta(seconds=3), "skill.a.soon")):
+            record = validate_record({"id": name, "event": "skill.a.ring",
+                                      "at": iso(when)}, skill_id="skill.a")
+            # stored by a release that accepted every name
+            record["event"] = event
+            writer.schedules["skill.a", name] = Schedule(record)
+        writer._persist()
+        writer.shutdown()
+        self.recorder.messages.clear()
+
+        revived = self.new_scheduler()
+        revived.start()
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not self.recorder.of("skill.a.soon"):
+            time.sleep(0.05)
+        self.assertEqual(len(self.recorder.of("skill.a.late")), 1)
+        self.assertEqual(len(self.recorder.of("skill.a.soon")), 1)
+        self.assertTrue(revived.is_alive())
+        revived.shutdown()
+        self.assertEqual(revived.schedules, {})
+        self.assertEqual(self.new_scheduler().schedules, {})
 
     def test_a_recurring_schedule_survives_a_restart(self):
         self.schedule(id="tick", event="skill.a.tick",
