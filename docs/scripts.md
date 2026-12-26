@@ -33,7 +33,9 @@ ovos-simple-cli pt-pt
 ## Errors
 
 - `-h` or `--help` prints the usage and exits with code 0.
-- A wrong number of arguments prints the usage. `ovos-speak` and `ovos-say-to` exit with code 2.
+- With a wrong number of arguments, `ovos-speak`, `ovos-say-to` and `ovos-simple-cli` print the usage.
+- `ovos-speak` and `ovos-say-to` then exit with code 2.
+- `ovos-listen` ignores extra arguments.
 - When the bus does not answer in 10 seconds, the command prints an error and exits with code 1.
 
 ## In a program

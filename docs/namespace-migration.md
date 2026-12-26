@@ -10,11 +10,11 @@ see: configuration.md, messages.md
 
 Some bus topics have two names: an old name and an `ovos.*` name from the OVOS specifications. The client bridges them, so a program that uses one name works with a program that uses the other.
 
-The list of pairs is `MIGRATION_MAP` in [`ovos_spec_tools/messages.py`](https://github.com/OpenVoiceOS/ovos-spec-tools/blob/dev/ovos_spec_tools/messages.py). The pair `<skill_id>.stop` and `<skill_id>:stop` is bridged too.
+The list of pairs is `MIGRATION_MAP` in [`ovos_spec_tools/messages.py`](https://github.com/OpenVoiceOS/ovos-spec-tools/blob/dev/ovos_spec_tools/messages.py). A message on `<skill_id>:stop` also reaches `<skill_id>.stop`. The other direction is not bridged.
 
 ## Send side
 
-`emit` of an `ovos.*` topic sends two frames: the message, then a copy with the old name. The copy has `_namespace_compat_twin` in its context. It is for a receiver that does not bridge. `emit` of an old name sends one frame.
+`emit` of an `ovos.*` topic that has an old name, or of `<skill_id>:stop`, sends two frames: the message, then a copy with the old name. The copy has `_namespace_compat_twin` in its context. It is for a receiver that does not bridge. `emit` of an old name sends one frame.
 
 The second frame needs both `emit_legacy` and `wire_legacy_twins`.
 
@@ -24,7 +24,7 @@ A received message goes to the handlers of its topic. It also goes, inside the p
 
 A marked copy is not delivered a second time. The client trusts the mark only when it saw the matching message in the last 5 seconds. So a reply that inherits the context of a copy is still delivered.
 
-A handler that subscribes to both names of a pair runs one time.
+A handler that subscribes to both names of a pair runs one time. The stop pair is the exception. A handler on `<skill_id>:stop` and `<skill_id>.stop` runs two times for one `<skill_id>:stop` message.
 
 ## Intent topics
 

@@ -85,7 +85,7 @@ An exception from a handler goes to the `error` event. A built-in listener logs 
 | `await wait_for_response(message, reply_type=None, timeout=3.0)` | Sends `message`. The first reply, or `None` |
 | `await collect_responses(message, min_timeout=0.2, max_timeout=3.0, direct_return_func=None)` | A list with one reply from each handler |
 
-`AsyncMessageWaiter` and `AsyncMessageCollector` are in `ovos_bus_client.client.async_client`. The two waits above use them.
+`AsyncMessageWaiter` and `AsyncMessageCollector` are in `ovos_bus_client.client.async_client`. `wait_for_message` and `wait_for_response` use the waiter. `collect_responses` uses the collector.
 
 ```python
 from ovos_bus_client.client.async_client import AsyncMessageWaiter
@@ -105,7 +105,7 @@ responses = await bus.collect_responses(
 )
 ```
 
-The collector waits `min_timeout` for handlers to register. With no handler, it returns `[]`. Otherwise it waits until each handler has answered, or `max_timeout` has passed. It does not use the timeout that a handler announces.
+The collector waits `min_timeout` for handlers to register. With no handler, it returns `[]`. Otherwise it waits until each handler has answered, or `max_timeout` has passed. The check counts only the handlers that have registered at the time of a reply. So the list can miss a handler that registers after another one answers. The collector does not use the timeout that a handler announces.
 
 The async client has no `on_collect`. A handler registers with `bus.on` and sends the two messages of the [protocol](waiter_and_collector.md#protocol) itself.
 

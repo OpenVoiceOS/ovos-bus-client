@@ -65,7 +65,7 @@ The class also has the transformer lists of OVOS-TRANSFORM-1, `fallback_handlers
 | `date_format` | `date_format` | `DMY` |
 | `expiration_seconds` | `session.ttl` | `-1` |
 
-A session built from a message never gets the configured `location`. It has the `location` of the message, or none. A carrier with no `session_id` is the default session.
+A session that is built from the session object of a message has the `location` of that object. When the object has no `location` key, the session has none. A `location` of `null` gets the configured one. A carrier with no `session_id` is the default session.
 
 ### Read and write the wire form
 
@@ -96,8 +96,8 @@ An empty list is equal to an absent key (OVOS-SESSION-1 §3.4). Both mean that t
 | `prune_converse_handlers(ttl)` | Drops the entries older than `ttl` seconds |
 | `set_response_mode(skill_id, expires_at)` | Gives the next utterance to the skill |
 | `clear_response_mode(skill_id=None)` | Ends the response mode |
-| `set_intent_context(key, value, scope="private", owner_id=None)` | Sets a context entry |
-| `remove_intent_context(key, scope="private", owner_id=None)` | Removes a context entry |
+| `set_intent_context(key, value=None, *, scope="private", owner_id=None)` | Sets a context entry |
+| `remove_intent_context(key, *, scope="private", owner_id=None)` | Removes a context entry |
 | `clear_intent_context()` | Removes all context entries |
 
 `active_skills`, `utterance_states` and `context` are deprecated views of `active_handlers`, `response_mode` and `intent_context`. A read of them logs a deprecation warning.

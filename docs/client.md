@@ -69,7 +69,7 @@ These local events also exist. They are not bus messages:
 | `reconnecting` | A connection attempt starts |
 | `error` | A connection error that is not a plain network failure, or an exception from a handler |
 
-A handler that you register on both the old and the `ovos.*` name of a topic runs one time for each message.
+A handler that you register on both the old and the `ovos.*` name of a topic runs one time for each message. The [stop pair](namespace-migration.md#receive-side) is an exception.
 
 ## Waiting for replies
 
@@ -84,7 +84,7 @@ A handler that you register on both the old and the `ovos.*` name of a topic run
 
 ## Reconnect
 
-When the connection drops, `run_forever()` waits and connects again. The wait starts at `RECONNECT_INITIAL_S` and doubles after each failed attempt, up to `RECONNECT_MAX_S`. Each wait changes by up to the fraction `RECONNECT_JITTER`. A successful connection resets the wait. A network failure, such as a refused connection, logs one warning and does not call the `error` handlers.
+When the connection drops, `run_forever()` waits and connects again. The wait starts at `RECONNECT_INITIAL_S` and doubles after each failed attempt, up to `RECONNECT_MAX_S`. Each wait changes by up to the fraction `RECONNECT_JITTER`. A successful connection resets the wait. A network failure, such as a refused connection, logs a warning for the failure and one for the reconnect. It does not call the `error` handlers.
 
 These class attributes hold the limits:
 

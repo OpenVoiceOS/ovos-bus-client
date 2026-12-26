@@ -15,8 +15,10 @@ This page lists what a program that uses `ovos-bus-client` 1.x must change for 2
 `ovos_bus_client.hpm` is removed. Install [hivemind-ovos-agent-plugin](https://github.com/JarbasHiveMind/hivemind-ovos-agent-plugin):
 
 ```bash
-uv pip install hivemind-ovos-agent-plugin
+uv pip install --prerelease=allow hivemind-ovos-agent-plugin
 ```
+
+The stable release 0.1.0 needs `ovos-bus-client` 1.x, so use a prerelease.
 
 ```python
 from hivemind_ovos_agent_plugin import OVOSProtocol

@@ -55,7 +55,7 @@ def on_question(message):
 bus.on_collect("my.skill.question", on_question, timeout=2)
 ```
 
-`on_collect` sends the `.handling` message for you, with your `timeout`. The handler receives a [CollectionMessage](messages.md#collectionmessage). It emits `success` or `failure` itself. A second `on_collect` for the same topic and handler replaces the first one. A handler that you register on both [names](namespace-migration.md) of a topic answers one time.
+`on_collect` sends the `.handling` message for you, with your `timeout`. The handler receives a [CollectionMessage](messages.md#collectionmessage). It emits `success` or `failure` itself. A second `on_collect` for the same topic and handler replaces the first one. A handler that you register on both [names](namespace-migration.md) of a topic answers one time. The [stop pair](namespace-migration.md#receive-side) is an exception.
 
 ## Ask a question
 
@@ -68,7 +68,7 @@ responses = bus.collect_responses(
 good = [r for r in responses if r.data.get("succeeded")]
 ```
 
-`direct_return_func` receives each reply. When it returns `True`, the wait ends. The list then has all replies that arrived until then.
+When `direct_return_func` returns `True` for a reply that arrives after `min_timeout`, the wait ends. The list then has all replies that arrived until then. For an earlier reply, `True` has no effect while another handler still has to answer.
 
 The [async client](async_client.md#collect-replies) has `collect_responses` but no `on_collect`.
 

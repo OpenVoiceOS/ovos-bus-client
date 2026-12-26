@@ -22,7 +22,7 @@ gui["temperature"] = 24
 gui.show_page("weather")
 ```
 
-A value is sent when a page is on show, so set values before `show_page`. `show_page` sends `gui.value.set` with all values, then `gui.page.show`. Each message has `skill_id` in the context and `__from` in the data.
+A value is sent when a page is on show, so set values before `show_page`. `show_page` sends `gui.value.set` with all values, then `gui.page.show`. Each message of `GUIInterface` has `skill_id` in the context and `__from` in the data. The notification methods are the exception. `show_notification` and `show_controlled_notification` have `sender` in the data. `remove_controlled_notification` has neither.
 
 | Method | Effect |
 |---|---|
@@ -47,7 +47,7 @@ A value is sent when a page is on show, so set values before `show_page`. `show_
 
 | Method | Topic |
 |---|---|
-| `play(tracks, utterance=None, disambiguation=None)` | `ovos.common_play.play` |
+| `play(tracks, utterance=None, source_message=None, *, disambiguation=None)` | `ovos.common_play.play` |
 | `queue(tracks)` | `ovos.common_play.playlist.queue` |
 | `populate_search_results(tracks, replace=True, sort_by_conf=True)` | `ovos.common_play.search.populate` |
 | `pause()`, `resume()`, `stop()`, `next()`, `prev()` | `ovos.common_play.pause` and the matching topics. `prev` uses `ovos.common_play.previous` |
@@ -62,7 +62,7 @@ A track is a `MediaEntry`, a `Playlist` or a dict from `ovos-utils`. `play` and 
 
 ### OCPQuery
 
-`OCPQuery(query, bus, media_type, config)` searches the media providers. `send()` sends `ovos.common_play.query`, `wait()` waits and `results` holds the replies.
+`OCPQuery(query, bus, media_type, config)` sends a media search on the bus and collects the answers. It does not search the media provider plugins. The prereleases of `ovos-ocp-pipeline-plugin` search those themselves. `send()` sends `ovos.common_play.query`, `wait()` waits and `results` holds the replies.
 
 | Config key | Default |
 |---|---|

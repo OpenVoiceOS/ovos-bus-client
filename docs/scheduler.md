@@ -49,7 +49,7 @@ A `datetime` with no time zone raises `ValueError` unless you give `zone`. A fix
 
 The pair (skill_id, id) identifies a schedule. A second `schedule` with the same pair replaces the first one. Without `schedule_id`, the id is the event name. So a component can create its schedules again at each start. The replacement keeps the history of the first one: an alarm does not ring a second time, and the `count` budget does not start again. To start over, cancel first.
 
-`cancel(schedule_id)` removes the schedule and the handler. It returns `False` when there is no such schedule. `get(schedule_id)` returns the stored `record` and the computed `state`, or `None`. `list()` returns all schedules of the component.
+`cancel(schedule_id)` removes the schedule and the handler. It returns `False` when there is no such schedule. `get(schedule_id)` returns the stored `record` and the computed `state`, or `None`. When only another component has a schedule with that id, both raise `SchedulerError`. `list()` returns all schedules of the component.
 
 `reschedule` changes one part of a schedule:
 
@@ -77,9 +77,11 @@ An event is missed when the scheduler cannot send it within `grace_s` seconds (d
 |---|---|
 | `late` | Sends the most recent one and drops the others. This is the default |
 | `skip` | Sends none |
-| `all` | Sends each one, the oldest first, up to 10000 |
+| `all` | Sends each one, the oldest first |
 
-Events that are still within `grace_s` are sent in each case. The scheduler then emits `ovos.scheduler.missed` with the missed and the late times. After the restart replay it emits `ovos.scheduler.ready`.
+One pass handles up to 10000 due times of one schedule, and the next passes handle the rest. So with a longer backlog, `late` sends one event in each pass.
+
+Events that are still within `grace_s` are sent in each case. For a schedule with missed events, the scheduler emits `ovos.scheduler.missed` with the missed and the late times. It emits this message before it sends the late events. At a start, it emits `ovos.scheduler.ready` before it handles the events that came due while it was stopped. The `missed` list then also names the times that are within `grace_s`.
 
 A device with no battery clock can start with a time in the past. The scheduler then accepts requests but sends no events. It continues when the clock catches up or `system.clock.synced` arrives.
 
@@ -95,7 +97,7 @@ The store is `schedule.json` in the XDG state directory, for example `~/.local/s
 | `ovos.scheduler.cancel` | Delete |
 | `ovos.scheduler.get` | Read one |
 | `ovos.scheduler.list` | Read all of one owner |
-| `ovos.scheduler.ready` | The service finished its replay |
+| `ovos.scheduler.ready` | The service loaded its store. The replay of missed events comes after it |
 | `ovos.scheduler.missed` | Events were missed or late |
 
 Each request topic has a `.response` topic. A component in `scheduler.admins` (empty by default) can `list` and `cancel` with the scope `*`, which reaches all owners. This prevents mistakes only: on a bus with no authentication, any process can claim any `skill_id`.

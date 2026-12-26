@@ -8,7 +8,7 @@ verify: python3 docs/check_examples.py
 see: client.md, namespace-migration.md
 -->
 
-This page lists each key that the package reads, with its default.
+This page lists the keys of the connection with their defaults. It also links the pages that describe the other keys.
 
 ## Server address
 
@@ -75,7 +75,7 @@ Each flag has an environment variable and a key in the `websocket` section. The 
 |---|---|---|---|
 | `modernize` | `OVOS_BUS_MODERNIZE` | `True` | Old topic names also reach the `ovos.*` names |
 | `emit_legacy` | `OVOS_BUS_EMIT_LEGACY` | `True` | `ovos.*` topics also reach the old names |
-| `wire_legacy_twins` | `OVOS_BUS_WIRE_LEGACY_TWINS` | `True` | `emit` of an `ovos.*` topic also sends a frame with the old name |
+| `wire_legacy_twins` | `OVOS_BUS_WIRE_LEGACY_TWINS` | `True` | `emit` of an `ovos.*` topic that has an old name, or of `<skill_id>:stop`, also sends a frame with the old name |
 | `async_sender` | `OVOS_BUS_ASYNC_SENDER` | `False` | A queue and one thread write to the socket |
 
 [Topic names](namespace-migration.md) explains the first three flags.
@@ -100,7 +100,8 @@ The async client has no queue.
 
 | Key | Where it applies |
 |---|---|
-| `lang`, `site_id`, `location`, `system_unit`, `time_format`, `date_format`, `session.ttl` | [Session defaults](session.md#defaults) |
+| `lang`, `site_id`, `location`, `system_unit`, `time_format`, `date_format`, `session.ttl`, `intents.pipeline`, `intents.blacklisted_intents`, `intents.blacklisted_pipelines`, `skills.blacklisted_skills` | [Session defaults](session.md#defaults) |
+| `context.timeout` (`2` minutes), `context.greedy` (`False`), `context.keywords` (`[]`), `context.max_frames` (`3`) | The deprecated `Session.context` view and `IntentContextManager` |
 | `scheduler.admins` | [Scheduled events](scheduler.md#bus-topics) |
 | `gui.disable_gui` | [GUI interface](apis.md#guiinterface) |
 
