@@ -117,7 +117,7 @@ send("speak", {"utterance": "hello"})
 
 ## Helper functions
 
-`ovos_bus_client.util` has these functions. Each one without a `bus` argument makes a client for itself.
+`ovos_bus_client.util` has these functions. When you call a function that has a `bus` argument and do not give one, it makes a client for itself.
 
 | Function | Effect |
 |---|---|

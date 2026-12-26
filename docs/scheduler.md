@@ -41,7 +41,7 @@ Give exactly one time argument:
 
 A `datetime` with no time zone raises `ValueError` unless you give `zone`. A fixed period keeps its phase when one event is late. A `local` rule uses the named zone. When a clock change skips the time, the event comes at the first instant after the gap. When the time occurs two times, the event comes at the first one. While the service runs, a delay follows the monotonic clock.
 
-`every` and `local` schedules accept `until` (an instant) or `count` (a number of events). `ephemeral=True` marks a schedule that has no meaning after your process stops. `context` replaces the context that the schedule stores.
+`every` and `local` schedules accept `until` (an instant) or `count` (a number of events). `ephemeral=True` keeps the schedule in the memory of the scheduler only. The schedule is lost when the scheduler stops. The end of your process does not remove it. To remove it, call `cancel` before your process stops. `context` replaces the context that the schedule stores.
 
 `data` must be a JSON object of at most 16384 bytes. `context` has no size limit.
 
