@@ -1,19 +1,18 @@
 # Scheduled events
 
-The scheduler fires a named event on the bus at a wall-clock instant, once or
-on a recurrence, on behalf of a component. It is the clock that alarms,
-timers, reminders and housekeeping jobs run on: the component that owns the
-schedule owns the meaning of the event, and the scheduler owns only the
-timing.
+<!-- agent-hint
+covers: EventSchedulerInterface, SchedulerClient, ScheduledEventService, schedule timing, identity, misfires, the store, bus topics, the mycroft.scheduler topics
+source: ovos_bus_client/apis/scheduler.py, ovos_bus_client/apis/events.py, ovos_bus_client/util/scheduled_events/, ovos_bus_client/util/scheduler.py
+generated: no
+verify: python3 docs/check_examples.py
+see: apis.md, configuration.md
+-->
 
-The service is `ovos_bus_client.util.scheduled_events.ScheduledEventService`,
-also importable as `EventScheduler` from `ovos_bus_client.util.scheduler`,
-which is the name `ovos-core` starts it by. The component-facing client is
-`SchedulerClient` in `ovos_bus_client.apis.scheduler`, which skills reach
-through `EventSchedulerInterface`. Both implement SCHEDULER-1; this page is
-the practical guide and the specification is the contract.
+The scheduler sends a named event on the bus at a given time, one time or again and again. Alarms, timers, reminders and maintenance jobs use it. It implements OVOS-SCHEDULER-1.
 
-## Scheduling from a component
+The service is `ScheduledEventService`, in `ovos_bus_client.util.scheduled_events`. `ovos-core` starts it under the name `EventScheduler`, from `ovos_bus_client.util.scheduler`. A component uses `EventSchedulerInterface`, which extends `SchedulerClient`.
+
+## Schedule an event
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -23,208 +22,104 @@ events = EventSchedulerInterface(bus=bus, skill_id="my.skill")
 
 schedule_id = events.schedule(
     "wakeup",
-    handler=self.handle_wakeup,
+    handler=handle_wakeup,
     at=datetime.now(timezone.utc) + timedelta(minutes=5),
     data={"alarm": "kitchen"},
 )
 ```
 
-`schedule` namespaces the event to the component, so the message that
-eventually reaches the bus is `my.skill.wakeup`. It registers the handler
-before it sends the request, so an occurrence due immediately is not lost,
-and it waits for the scheduler's answer: a refusal is raised as
-`SchedulerError` carrying the wire error code, never swallowed.
+The event on the bus is `my.skill.wakeup`. `schedule` subscribes the handler, sends the request and waits for the answer. A refusal, or no answer in 3 seconds, raises `SchedulerError`.
 
-`at` must be a time-zone-aware datetime. A naive one is refused unless you
-pass `zone="Europe/Lisbon"` to say which zone to read it in — the process's
-local zone is never assumed on your behalf, because that is how an alarm ends
-up an hour out after a daylight-saving change.
+Give exactly one time argument:
 
-The other three timing forms are a fixed period, a wall-clock recurrence, and
-a relative delay:
+| Argument | Meaning |
+|---|---|
+| `at` | One instant, a `datetime` |
+| `in_seconds` | One delay from the time of the request |
+| `every` | A fixed period, for example `{"seconds": 3600}` |
+| `local` | A wall-clock rule, for example `{"time": "07:30", "zone": "Europe/Lisbon", "days": ["mon"]}` |
 
-```python
-events.schedule("sync", every={"seconds": 3600})
-events.schedule("wake", local={"time": "07:30", "zone": "Europe/Lisbon",
-                               "days": ["mon", "tue", "wed", "thu", "fri"]})
-events.schedule("timer", in_seconds=300)
-```
+A `datetime` with no time zone raises `ValueError` unless you give `zone`. A fixed period keeps its phase when one event is late. A `local` rule uses the named zone. When a clock change skips the time, the event comes at the first instant after the gap. When the time occurs two times, the event comes at the first one. While the service runs, a delay follows the monotonic clock.
 
-A fixed period is anchored on the schedule, not on the last fire, so a late
-fire does not make the whole series drift. A `local` recurrence is evaluated
-in the zone you named: when a spring-forward gap means the wall clock never
-reads your time, the occurrence is the first instant after the gap; when a
-fall-back overlap means it reads it twice, the occurrence is the first of the
-two. A relative delay runs off the monotonic clock while the service is up,
-so a clock correction cannot make it fire early or late.
+`every` and `local` schedules accept `until` (an instant) or `count` (a number of events). `ephemeral=True` marks a schedule that has no meaning after your process stops. `context` replaces the context that the schedule stores.
 
-Bound a recurrence with `until` (an instant) or `count` (a number of
-occurrences). `misfire` and `grace_s` decide what happens to an occurrence
-that came due while nothing was running, and `ephemeral=True` marks a
-schedule that is meaningless outside your process; anything else outlives
-your restarts and the scheduler's.
+`data` must be a JSON object of at most 16384 bytes. `context` has no size limit.
 
-## Identity and replacement
+## Identity
 
-A schedule is identified by the pair (skill_id, id). Scheduling the same
-identity again replaces it atomically — there is no update request, and there
-are no duplicates. If you do not pass `schedule_id`, the client derives one
-from the event name alone. That means a component keeps one schedule per
-event: calling `schedule` again for the same event replaces it whatever the
-new timing is, so re-creating your schedules on start is the intended pattern
-and costs nothing. When one event genuinely needs several schedules — three
-alarms all firing `my.skill.alarm` — give each an explicit `schedule_id`, or
-the second will replace the first.
+The pair (skill_id, id) identifies a schedule. A second `schedule` with the same pair replaces the first one. Without `schedule_id`, the id is the event name. So a component can create its schedules again at each start. The replacement keeps the history of the first one: an alarm does not ring a second time, and the `count` budget does not start again. To start over, cancel first.
 
-A replacement is not a new schedule. What the schedule has already fired
-comes across with it, so re-creating your schedules on start cannot ring this
-morning's alarm a second time, and changing a payload cannot hand a bounded
-schedule a fresh `count` budget. Changing the timing does not hand it one
-either: a schedule that has spent three of its five occurrences has two left
-whatever you reschedule it to. Cancel and create again when you do want to
-start over.
+`cancel(schedule_id)` removes the schedule and the handler. It returns `False` when there is no such schedule. `get(schedule_id)` returns the stored `record` and the computed `state`, or `None`. `list()` returns all schedules of the component.
 
-A handler may schedule from inside the event it is handling, including under
-the same id. Arming the next occurrence when this one fires is how a chain of
-one-shots is built, and the schedule the handler creates stands: only the
-schedule that actually fired is retired afterwards.
-
-The client owns the handler it registers. `cancel(schedule_id)` removes the
-handler that `schedule` put in place, and re-scheduling the same id with a
-handler replaces the old one instead of leaving a second subscription behind.
-
-A component allowlisted in `scheduler.admins`, which is empty by default, is
-granted the scope `*` for `list` and `cancel`: those two requests then reach
-every owner's schedules instead of only the caller's own. No schedule can be
-created or read under `*`; the grant does not extend to `schedule` or `get`.
-The allowlist is a misconfiguration guard, not a security boundary: on an
-unauthenticated bus any process can claim any `skill_id`, so it stops an
-honest component reaching across owners by accident and nothing more.
-
-Read schedules back with `events.get(schedule_id)` and `events.list()`. Both
-return the stored record alongside computed state: the next occurrence, the
-due instant of the last fire, the dues missed since that fire, and how many
-occurrences are left. Cancel with `events.cancel(schedule_id)`, which tells
-you whether the schedule existed.
-
-Pass `context=` to say which context the occurrence belongs to instead of
-inheriting the one being handled; it is stored with the schedule and survives
-a restart with it.
-
-`events.is_available()` says whether there is a scheduler on the bus at all.
-A component that may be running against a core older than this protocol asks
-once, before it spends a request timeout finding out the hard way, and falls
-back to whatever it did before. The answer is remembered.
-
-To change one part of a schedule and leave the rest, use `reschedule`:
+`reschedule` changes one part of a schedule:
 
 ```python
-events.reschedule("morning-brief", data={"topics": ["weather", "news"]})
+events.reschedule("wakeup", data={"alarm": "bedroom"})
 ```
 
-It reads the schedule back, applies what you passed, and sends the
-replacement. Whatever you leave out stays as it was — including the phase, so
-changing the payload of an hourly job does not move the hour, and changing
-the payload of a countdown does not start the countdown over. Pass a timing
-to move the schedule, or a handler to swap the one that is subscribed.
+`is_available()` tells whether a scheduler answers on the bus. It waits up to 0.5 seconds and keeps the answer.
 
 ## The fired event
 
-The message the scheduler emits carries the record's `data`, and the context
-of the request that created the schedule, unchanged, with one block added:
+The event carries the `data` of the schedule and the context of the request that made it. The scheduler adds one block:
 
 ```python
 message.context["scheduler"]  # {"id", "skill_id", "due", "fired", "remaining"}
 ```
 
-The context comes back whole because it is routing you already wrote — where
-the request came from, where its answers go, which session it belongs to. A
-handler that speaks when the alarm rings speaks to the right device without
-doing anything, and a schedule made outside any request fires with nothing
-but its owning `skill_id` and the scheduler block: nothing is invented for it.
+So a handler answers the same device and session as the request. A session in that context can be old when the event fires.
 
-Whether that routing is still good is your business, not the scheduler's. A
-session captured when the alarm was set may be long finished by the time it
-rings, and what a consumer does with a session it no longer recognises is
-what SESSION-2 already says it does.
+## Missed events
 
-Anything else you need at fire time goes in `data`, which is the part meant
-to be read. Context is stored and rewritten with the schedule like `data` is,
-and is held to the same 16 KB limit.
+An event is missed when the scheduler cannot send it within `grace_s` seconds (default 60) after its time. `misfire` sets what happens to the older events:
 
-## What happens when an occurrence is missed
+| `misfire` | Effect |
+|---|---|
+| `late` | Sends the most recent one and drops the others. This is the default |
+| `skip` | Sends none |
+| `all` | Sends each one, the oldest first, up to 10000 |
 
-An occurrence is missed when the scheduler fires it later than `grace_s`
-after its due instant, or cannot fire it at all. `grace_s` therefore decides
-where the backlog after an outage stops being ordinary lateness and starts
-being a misfire: everything due within the last `grace_s` seconds simply
-fires, one message per occurrence, and only what is older than that is
-subject to the policy.
+Events that are still within `grace_s` are sent in each case. The scheduler then emits `ovos.scheduler.missed` with the missed and the late times. After the restart replay it emits `ovos.scheduler.ready`.
 
-The record's `misfire` field decides what happens to that older part: `late`
-(the default) fires the most recent of them and drops the rest, `skip` fires
-none, and `all` fires every one oldest first.
+A device with no battery clock can start with a time in the past. The scheduler then accepts requests but sends no events. It continues when the clock catches up or `system.clock.synced` arrives.
 
-So a ten-second recurrence coming back from a hundred-and-fifty-second outage
-with the default sixty-second grace emits seven messages under `late`: the
-six occurrences inside the grace window, and one for the most recent
-occurrence older than it.
+## Delivery
 
-`all` drains its whole backlog in one evaluation, up to ten thousand
-occurrences, each one emitted and then written to the store. A deployment that
-expects days of downtime on a short recurrence should expect that tick to be
-a busy one, and should reach for `late` unless every single occurrence
-genuinely matters.
+The store is `schedule.json` in the XDG state directory, for example `~/.local/state/mycroft/schedule.json`. The scheduler writes each change with an atomic replace. It can send one event two times after a crash. The client drops the repeat: a handler of `schedule` runs one time for each (id, due). The client keeps this record in memory only. When a repeat must not happen, store `message.context["scheduler"]["due"]` with the effect and compare it. A handler that you subscribe yourself must always do this.
 
-Either way the scheduler emits `ovos.scheduler.missed` for the schedule,
-listing the dues that were missed and the ones it fired late. Treat it as the
-signal that something did not happen on time and decide what to tell the
-user. After a restart the scheduler reports every occurrence it produces,
-including one that may already have reached the bus in the instant before a
-crash, so deduplicate on the pair (id, due).
+## Bus topics
 
-When replay finishes the scheduler emits `ovos.scheduler.ready` with the
-number of schedules it restored, the number that had missed occurrences, and
-whether the clock is trusted yet. A device without a battery-backed clock
-starts with a wall clock behind the newest instant its store recorded as
-already past; in that state the scheduler still accepts and persists requests
-but does not evaluate them, and it replays once the clock catches up or
-`system.clock.synced` arrives.
+| Topic | Use |
+|---|---|
+| `ovos.scheduler.schedule` | Create or replace |
+| `ovos.scheduler.cancel` | Delete |
+| `ovos.scheduler.get` | Read one |
+| `ovos.scheduler.list` | Read all of one owner |
+| `ovos.scheduler.ready` | The service finished its replay |
+| `ovos.scheduler.missed` | Events were missed or late |
 
-## The store
+Each request topic has a `.response` topic. A component in `scheduler.admins` (empty by default) can `list` and `cancel` with the scope `*`, which reaches all owners. This prevents mistakes only: on a bus with no authentication, any process can claim any `skill_id`.
 
-Schedules live in `schedule.json` in the XDG state directory. Every accepted
-change is written with an atomic replace before the response goes out, and
-the due of each fired occurrence is written immediately after that event and
-before the next one leaves, so a crash leaves either the old state or the new
-one. Delivery is therefore at least once: a kill in the window between an
-event reaching the bus and its due reaching the store repeats that one
-occurrence on the next start, and nothing earlier.
+## Run the service
 
-The client drops that repeat: a handler given to `schedule` runs once for
-each pair (id, due). The client keeps this record in memory, for as long as
-the component runs and until the schedule is cancelled. `ovos-core` runs the
-scheduler and its skills in one process by default, so a crash of that process
-loses the record too. If the effect of a handler must not happen twice across
-such a crash, store `message.context["scheduler"]["due"]` with that effect and
-compare it on the next fire. A handler that you subscribe to the event
-yourself, without the client, must always do this.
+```python
+from ovos_bus_client.util.scheduled_events import ScheduledEventService
 
-A store left in the configuration directory by an older release is copied to
-the state directory on first start. The original is left where it is, so a
-downgrade still finds it; the copy is marked so it is not repeated.
+service = ScheduledEventService(bus)
+```
 
-## The legacy protocol
+The constructor is `ScheduledEventService(bus, store_path=None, autostart=True, admins=None)`. It is a daemon thread. Run one service on a bus.
 
-The `mycroft.scheduler.*` topics and the `schedule_event`,
-`schedule_repeating_event`, `update_scheduled_event`,
-`cancel_scheduled_event` and `get_scheduled_event_status` client methods
-still work and are answered by the same service, which maps an epoch float to
-an instant, `repeat` to a fixed period, and the `skill_id:` prefix of the
-event name to the owning `skill_id`. They emit a deprecation notice naming the release
-that drops them. New code uses the methods above.
+## The mycroft.scheduler topics
 
-A schedule created this way fires with the context its request carried, whole
-and including its session — which is what the old scheduler did, and now also
-what a schedule created through `ovos.scheduler.*` does. There is nothing
-different about context on this path.
+The `mycroft.scheduler.*` topics and the methods `schedule_event`, `schedule_repeating_event`, `update_scheduled_event`, `cancel_scheduled_event` and `get_scheduled_event_status` work and are deprecated. The same service answers them. Write code with the methods above. On first start, the service copies a store that is in the XDG configuration directory. It leaves the original file.
+
+## Limits
+
+- Schedules that share one event name remove each other's handlers when you cancel or replace one ([#481](https://github.com/OpenVoiceOS/ovos-bus-client/issues/481)). Give each schedule its own event name.
+- The `all` policy is not in OVOS-SCHEDULER-1 ([#476](https://github.com/OpenVoiceOS/ovos-bus-client/issues/476)).
+- `fired_late` is a list, and the specification gives one instant ([#499](https://github.com/OpenVoiceOS/ovos-bus-client/issues/499)).
+- One stored schedule with an event name that the bus does not accept stops the scheduler after a restart ([#506](https://github.com/OpenVoiceOS/ovos-bus-client/issues/506)).
+
+---
+[← Prev](apis.md) · [Home](index.md) · [Next →](scripts.md)

@@ -1,20 +1,14 @@
 # Testing
 
-`ovos-utils` ships `FakeBus`, a drop-in replacement for `MessageBusClient`
-that runs entirely in process with no sockets. It is the recommended way to
-test code that talks to the bus.
+<!-- agent-hint
+covers: FakeBus, record emits, fake responders, SessionManager between tests, GUI assertions
+source: ovos_bus_client/session.py, ovos_bus_client/apis/gui.py; ovos-utils: ovos_utils/fakebus.py
+generated: no
+verify: python3 docs/check_examples.py
+see: patterns.md, session.md
+-->
 
-## Why not a real bus
-
-A real `MessageBusClient` requires a running WebSocket server, runs the
-WebSocket loop on a background thread, and is subject to timing-dependent
-test flakiness. `FakeBus` eliminates all three: no server, no thread,
-synchronous dispatch.
-
-It is good enough for the entire OVOS test suite, so it is good enough for
-yours.
-
-## Basic usage
+Test code that uses the bus with `FakeBus`, from `ovos-utils`. It needs no server and no socket.
 
 ```python
 from ovos_utils.fakebus import FakeBus
@@ -24,135 +18,78 @@ bus = FakeBus()
 
 received = []
 bus.on("speak", received.append)
-
 bus.emit(Message("speak", {"utterance": "hi"}))
 
-assert len(received) == 1
 assert received[0].data["utterance"] == "hi"
 ```
 
-`FakeBus.emit` dispatches synchronously to every registered handler on the
-calling thread. No `connected_event.wait()` needed.
+`emit` calls the handlers on the calling thread, before it returns. `FakeBus` puts a session in the context of a message that has none. It has no `connected_event`, `on_collect` or `collect_responses`.
 
-## Capturing every emit
-
-`FakeBus` does not record emits by default. Subclass it if you want a
-recording bus:
+## Record each message
 
 ```python
-from ovos_utils.fakebus import FakeBus
-
-class CapturingBus(FakeBus):
+class RecordingBus(FakeBus):
     def __init__(self):
         super().__init__()
-        self.emitted_msgs = []
+        self.emitted = []
 
     def emit(self, message):
-        self.emitted_msgs.append(message)
+        self.emitted.append(message)
         super().emit(message)
 ```
 
-Then assert against `bus.emitted_msgs` after the code under test runs.
-
-## Simulating downstream responses
-
-Code that does request/reply expects something to answer. In tests, register
-a fake responder:
+## Answer a request
 
 ```python
-from ovos_utils.fakebus import FakeBus
-from ovos_bus_client import Message
+bus.on("my.question", lambda message: bus.emit(message.response({"answer": 42})))
 
-bus = FakeBus()
-
-def fake_stt(message):
-    bus.emit(message.response({"langs": ["en-us", "pt-pt"]}))
-
-bus.on("ovos.languages.stt", fake_stt)
-
-# code under test
-reply = bus.wait_for_response(Message("ovos.languages.stt"), timeout=1.0)
-assert reply.data["langs"] == ["en-us", "pt-pt"]
+reply = bus.wait_for_response(Message("my.question"), timeout=1.0)
+assert reply.data["answer"] == 42
 ```
 
-For asynchronous pipelines (skills that emit speaks after some processing),
-spawn the response on a thread with a small delay so the caller's `wait`
-actually waits.
+## Reset the default session
 
-## Isolating `SessionManager` between tests
-
-`SessionManager` is a class-level singleton. Tests that touch it leak state
-to each other. Reset it explicitly:
+`SessionManager` is one object for the whole process, so a test can change what the next test sees.
 
 ```python
 import pytest
 from ovos_bus_client.session import SessionManager
 
 @pytest.fixture(autouse=True)
-def reset_session_manager():
-    default = SessionManager.default_session
-    SessionManager.sessions = {"default": default}
+def clean_default_session():
+    SessionManager.reset_default_session()
     yield
-    SessionManager.sessions = {"default": default}
+    SessionManager.reset_default_session()
 ```
 
-Drop this fixture in `conftest.py` once and never think about it again.
+## Assert the context
 
-## Schema-validating at boundaries
-
-For tests that exercise contract behaviour — your component emits a message
-of type X with the right shape — validate against
-[`ovos-pydantic-models`](https://github.com/OpenVoiceOS/ovos-pydantic-models):
+Routing and session errors show in `context`, not in `data`:
 
 ```python
-from ovos_pydantic_models import SpeakMessage
-
-emitted = bus.emitted_msgs[-1].as_dict()
-emitted["message_type"] = emitted.pop("type")
-SpeakMessage.model_validate(emitted)   # raises if shape regresses
+message = bus.emitted[-1]
+assert message.context["session"]["session_id"] == "kitchen"
 ```
 
-Keeps the schema contract enforceable in CI without requiring runtime
-validation everywhere.
-
-## Asserting message context
-
-Most bugs hide in `context`, not `data`. Assert against the serialised session
-to catch session-stripping regressions:
+## GUI messages
 
 ```python
-emitted = bus.emitted_msgs[-1]
-assert emitted.context["session"]["session_id"] == "kitchen"
-assert emitted.context["session"]["lang"] == "pt-pt"
-```
-
-If you have a chain of relays (HiveMind, multi-bus bridges), assert at each
-hop that `context["session"]` survives.
-
-## Testing the high-level APIs
-
-`GUIInterface`, `OCPInterface`, etc. accept a `bus` argument. Pass a
-`FakeBus`. Then `bus.on(...)` for the message types the API emits and assert
-they fire with the right `data`/`context`.
-
-```python
-from ovos_utils.fakebus import FakeBus
 from ovos_bus_client.apis.gui import GUIInterface
 
-bus = FakeBus()
 seen = []
 bus.on("gui.value.set", seen.append)
 
-gui = GUIInterface(skill_id="t.skill", bus=bus)
+gui = GUIInterface("t.skill", bus=bus)
 gui["temperature"] = 24
+gui.show_page("weather")
 
+assert seen[0].data["temperature"] == 24
 assert seen[0].data["__from"] == "t.skill"
-assert seen[0].data["values"]["temperature"] == 24
 ```
 
-## When you do need a real bus
+## A real server
 
-Some integration tests benefit from a real WebSocket. Spin up `ovos-messagebus`
-in a `subprocess.Popen` for the duration of the test module, then connect a
-real `MessageBusClient` to it. Tear it down in the module's `teardown`.
-That said, 95% of the time `FakeBus` is the right call.
+For a test of the socket itself, start [`ovos-messagebus`](https://github.com/OpenVoiceOS/ovos-messagebus) in a subprocess and connect a `MessageBusClient`.
+
+---
+[← Prev](patterns.md) · [Home](index.md) · [Next →](migration.md)

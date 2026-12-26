@@ -1,138 +1,104 @@
 # High-level APIs
 
-`ovos-bus-client` ships several typed wrappers under `ovos_bus_client.apis/`.
-Each wraps a chunk of the OVOS message vocabulary in a class with explicit
-methods, so skill and plugin code can call `gui["foo"] = "bar"` instead of
-hand-rolling messages.
+<!-- agent-hint
+covers: GUIInterface, GUIWidgets, OCPInterface, OCPQuery, the audio, video and web service interfaces, HandlerLifecycle, EnclosureAPI
+source: ovos_bus_client/apis/gui.py, ovos_bus_client/apis/ocp.py, ovos_bus_client/apis/enclosure.py, ovos_bus_client/handler.py
+generated: no
+verify: python3 docs/check_examples.py
+see: scheduler.md, client.md
+-->
 
-These are the right level for **skill authors** and most application code.
+The `apis` modules build the bus messages of a subsystem for you. Each class takes a `bus` argument. [Scheduled events](scheduler.md) has its own page.
 
-## `GUIInterface` — `ovos_bus_client/apis/gui.py:68`
+## GUIInterface
 
-The skill-facing GUI API. Show pages, set variables, register event handlers,
-and toggle widgets without touching `qt5` or the GUI bus directly.
-
-### Construction
+`GUIInterface(skill_id, bus=None, config=None, ui_directories=None)` is in `ovos_bus_client.apis.gui`. It sends the GUI messages of one namespace, the `skill_id`.
 
 ```python
 from ovos_bus_client.apis.gui import GUIInterface
 
-gui = GUIInterface(skill_id="weather.openvoiceos", bus=bus)
+gui = GUIInterface("my.skill", bus=bus)
+gui["temperature"] = 24
+gui.show_page("weather")
 ```
 
-A skill base class instantiates one for you on `self.gui`. Outside a skill,
-construct one explicitly with your `skill_id` and a `MessageBusClient`.
-
-### Common operations
-
-| Operation | Method | Source |
-|---|---|---|
-| Show a page | `gui.show_page(name, override_idle=None, override_animations=False)` | `gui.py:~300` |
-| Set a variable | `gui["temp"] = 24` (`__setitem__`) | `gui.py:258` |
-| Read a variable | `gui["temp"]` (`__getitem__`) | `gui.py:274` |
-| Register an event from the QML side | `gui.register_handler(event, fn)` | `gui.py:207` |
-| Build the event message type | `gui.build_message_type("clicked")` | `gui.py:190` |
-| Detect a connected GUI | `gui.connected` | `gui.py:174` |
-| Show a widget | `gui.widgets.show_widget(type, data)` | `gui.py:38` |
-
-`gui["key"] = value` automatically pushes the change to all connected GUI
-clients; you don't call a "sync" function (`gui.py:249`).
-
-### Lifecycle
-
-`set_bus(bus)` rebinds the interface to a different bus, e.g. when a skill is
-reloaded (`gui.py:134`). `setup_default_handlers()` registers the standard
-event names the OVOS skill base class expects (`gui.py:199`).
-
-`release()` clears the values and closes the skill's screen. It acts on the
-session of the message that the skill handles, so a release for a satellite
-does not close the screen of the local device. Without a handled message, it
-acts on the session of the bus client.
-
-## `OCPInterface` — `ovos_bus_client/apis/ocp.py:303`
-
-The OCP (OVOS Common Playback) media-player control API. Queue tracks, play,
-pause, seek, fetch track info — without learning the OCP message vocabulary.
-
-```python
-from ovos_bus_client.apis.ocp import OCPInterface
-
-ocp = OCPInterface(bus=bus)
-ocp.queue([{"uri": "https://example.com/track.mp3", "title": "demo"}])
-ocp.play()
-```
-
-Methods (all on `OCPInterface`):
+A value is sent when a page is on show, so set values before `show_page`. `show_page` sends `gui.value.set` with all values, then `gui.page.show`. Each message has `skill_id` in the context and `__from` in the data.
 
 | Method | Effect |
 |---|---|
-| `queue(tracks, source_message=None)` | Append tracks to the queue (`ocp.py:343`). |
-| `populate_search_results(tracks, ...)` | Push search results into the OCP UI (`ocp.py:355`). |
-| `play(tracks, utterance=None, source_message=None, *, disambiguation=None)` | Start playback (`ocp.py:371`). `disambiguation` is the full result set that `tracks` comes from; the player keeps it for a later "play something else" (OVOS-OCP-1 §4.2.1). |
-| `stop()`, `next()`, `prev()`, `pause()`, `resume()` | Standard transport. |
+| `show_page(name, override_idle, override_animations, index, remove_others)` | Shows one page |
+| `show_pages(page_names, index, override_idle, override_animations, remove_others)` | Shows a list of pages |
+| `remove_page(page)`, `remove_pages(page_names)`, `remove_all_pages(except_pages)` | Removes pages |
+| `show_text`, `show_image`, `show_animated_image`, `show_html`, `show_url` | Shows a ready-made page |
+| `show_notification`, `show_controlled_notification`, `remove_controlled_notification` | Notifications |
+| `show_input_box`, `remove_input_box` | A text input |
+| `send_event(event_name, params)` | Sends `gui.event.send` |
+| `register_handler(event, handler)` | Subscribes `<skill_id>.<event>` |
+| `clear()` | Removes all values and pages |
+| `release()` | `clear()` and `mycroft.gui.screen.close` |
 
-### Classic audio service interface
+`show_image` and `show_animated_image` turn a local file into a `data:` URI. A page name that ends in `.qml` loses the suffix, with a warning. `gui.disable_gui` in the configuration stops the page and value messages.
 
-`ClassicAudioServiceInterface` (`ocp.py:79`) is the equivalent for the
-pre-OCP audio service. New code should use `OCPInterface`. The classic
-interface remains for components still using `mycroft.audio.service.*`
-messages.
+`GUIWidgets(bus)` sends `ovos.widgets.display`, `ovos.widgets.update` and `ovos.widgets.remove`. `extend_about_data(about_data, bus)` adds entries to the "About" screen.
 
-The `@message_injector` decorator on `ClassicAudioServiceInterface`
-(`ocp.py:58`) auto-fills `source_message` from `dig_for_message()` when the
-caller does not pass one — handy inside skills.
+## OCPInterface
 
-## `EnclosureAPI` — `ovos_bus_client/apis/enclosure.py:4`
+`OCPInterface(bus=None)`, in `ovos_bus_client.apis.ocp`, controls the OVOS Common Play player.
 
-Controls Mark 1 / Mark 2 hardware enclosures (eyes, mouth, system LED). If
-you are not on those devices, none of these calls do anything; emitting them
-is still harmless.
+| Method | Topic |
+|---|---|
+| `play(tracks, utterance=None, disambiguation=None)` | `ovos.common_play.play` |
+| `queue(tracks)` | `ovos.common_play.playlist.queue` |
+| `populate_search_results(tracks, replace=True, sort_by_conf=True)` | `ovos.common_play.search.populate` |
+| `pause()`, `resume()`, `stop()`, `next()`, `prev()` | `ovos.common_play.pause` and the matching topics. `prev` uses `ovos.common_play.previous` |
+| `seek_forward(seconds)`, `seek_backward(seconds)` | `ovos.common_play.seek` |
+| `get_track_length()`, `get_track_position()` | Asks the player and waits. Milliseconds |
+| `set_track_position(miliseconds)` | `ovos.common_play.set_track_position` |
+| `track_info()`, `available_backends()` | Asks the player and waits |
+
+A track is a `MediaEntry`, a `Playlist` or a dict from `ovos-utils`. `play` and `queue` need a list of tracks.
+
+`OCPAudioServiceInterface`, `OCPVideoServiceInterface` and `OCPWebServiceInterface` control the `ovos.audio.service`, `ovos.video.service` and `ovos.web.service` topics. `ClassicAudioServiceInterface` is deprecated.
+
+### OCPQuery
+
+`OCPQuery(query, bus, media_type, config)` searches the media providers. `send()` sends `ovos.common_play.query`, `wait()` waits and `results` holds the replies.
+
+| Config key | Default |
+|---|---|
+| `min_timeout` | `5` |
+| `max_timeout` | `15` |
+| `allow_extensions` | `True` |
+| `early_stop_thresh` | `85` |
+| `early_stop_grace_period` | `0.5` |
+
+A search with no media type waits 3 seconds more than `max_timeout`.
+
+Limits:
+
+- The query waits 3 seconds for a GUI that nothing uses ([#502](https://github.com/OpenVoiceOS/ovos-bus-client/issues/502)).
+- The query ends early when a skill already works on another search ([#495](https://github.com/OpenVoiceOS/ovos-bus-client/issues/495)).
+
+## Handler reports
+
+`HandlerLifecycle` reports the run of a handler to the orchestrator. It emits `mycroft.skill.handler.start`, then `.complete` or `.error`. The `.error` message carries `exception`. The exception is raised again.
 
 ```python
-from ovos_bus_client.apis.enclosure import EnclosureAPI
+from ovos_bus_client.handler import HandlerLifecycle
 
-enc = EnclosureAPI(bus=bus, skill_id="my.skill")
-enc.eyes_color(r=0, g=128, b=255)
-enc.mouth_text("hello")
-enc.system_blink(3)
+with HandlerLifecycle(bus, message, skill_id="my.plugin", handler_name="answer"):
+    answer(message)
 ```
 
-The class is a thin emitter — every method maps one-to-one to a Mycroft
-enclosure message type. Read the source for the full method list; it is more
-exhaustive than this doc would be useful at.
+The decorator `report_handler_lifecycle(bus, skill_id=None, handler_name=None, data=None)` does the same for a function that takes the message.
 
-## `EventSchedulerInterface` — `ovos_bus_client/apis/events.py`
+## EnclosureAPI
 
-Fire a named event on the bus at a wall-clock instant, once or on a
-recurrence.
+`ovos_bus_client.apis.enclosure.EnclosureAPI` is deprecated. It sends the `enclosure.*` messages of the Mycroft Mark 1. It moved to `ovos-gui-api-client`:
 
 ```python
-from datetime import datetime, timedelta, timezone
-from ovos_bus_client.apis.events import EventSchedulerInterface
-
-events = EventSchedulerInterface(bus=bus, skill_id="my.skill")
-events.schedule("wakeup", handler=my_callback,
-                at=datetime.now(timezone.utc) + timedelta(minutes=5),
-                data={"reason": "wake up"})
+from ovos_gui_api_client import EnclosureAPI
 ```
 
-Read them back with `get(id)` and `list()`, change one with
-`reschedule(id, **changes)`, drop one with `cancel(id)`, and tear the
-interface down with `shutdown()`. Timing forms, recurrence rules,
-the misfire policy and the store are covered in
-[Scheduled events](scheduler.md).
-
-## Pattern: passing `source_message`
-
-Most `apis/` methods accept an optional `source_message` argument. When
-present, it is used to derive `context` for the outgoing message — most
-importantly the `session`, so the resulting media playback / GUI update is
-attached to the right user/device.
-
-Always pass `source_message` when you can — typically the `message` argument
-your handler received (or the `message` argument from an intent function).
-When no `message` is in scope, call `dig_for_message()`
-(`ovos_bus_client/message.py:258`) to walk back through the call stack and
-find one. Skipping `source_message` means the outgoing message has no
-session, which can cause OCP and the GUI to act on the wrong device in a
-multi-user deployment.
+---
+[← Prev](waiter_and_collector.md) · [Home](index.md) · [Next →](scheduler.md)

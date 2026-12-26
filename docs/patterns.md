@@ -1,173 +1,106 @@
-# Common patterns
+# Patterns
 
-Recipes for the situations you will hit most often. Each pattern includes the
-"why" so you can adapt rather than copy.
+<!-- agent-hint
+covers: request and reply, collect, derived messages, sessions for many users, connection events
+source: ovos_bus_client/client/client.py, ovos_bus_client/client/waiter.py, ovos_bus_client/message.py, ovos_bus_client/session.py
+generated: no
+verify: python3 docs/check_examples.py
+see: client.md, waiter_and_collector.md, session.md
+-->
 
-## Request / reply
+Each recipe uses `bus`, a connected [`MessageBusClient`](client.md), and `from ovos_bus_client import Message`.
 
-You want a single answer to a single question.
-
-```python
-reply = bus.wait_for_response(
-    Message("ovos.languages.stt"),
-    timeout=3.0,
-)
-if reply is None:
-    raise TimeoutError("no STT service answered")
-print(reply.data)
-```
-
-Why: avoids hand-managing a one-shot subscription and the inevitable race
-where the reply arrives between your `emit` and your `bus.on` call.
-
-Caveat: the convention is that the reply type is `<your.msg_type>.response`.
-If the answering component uses a different name, pass `reply_type=`
-explicitly.
-
-## Collect from many handlers
-
-Several handlers may answer. You want all of them.
+## Request and reply
 
 ```python
-results = bus.collect_responses(
-    Message("question:query", {"phrase": "who is socrates"}),
-    min_timeout=0.5,
-    max_timeout=3.0,
-)
-ranked = sorted(results, key=lambda m: m.data.get("conf", 0), reverse=True)
-print(ranked[0].data["answer"] if ranked else "no answer")
+reply = bus.wait_for_response(Message("my.weather.get", {"city": "Porto"}), timeout=3.0)
+
+def on_weather(message):
+    bus.emit(message.response({"temperature": 21}))
+
+bus.on("my.weather.get", on_weather)
 ```
 
-Why: implements the OVOS extend-timeout protocol so slow handlers can ask for
-more time without forcing you to set a long blanket timeout.
+`response` uses the topic `my.weather.get.response`, which `wait_for_response` expects.
 
-If your selection criterion lets you bail out as soon as one good answer
-arrives, pass `direct_return_func=` and stop the whole wait early.
+## Ask all handlers
 
-## Broadcast and forget
+Use [`on_collect` and `collect_responses`](waiter_and_collector.md#answer-a-question) when more than one component can answer. Filter on `succeeded`.
 
-You want every interested handler to react; you do not care about replies.
+## Keep the routing
+
+Do not build an answer from nothing. Derive it from the request:
 
 ```python
-bus.emit(Message("my.skill.config_changed", {"key": "lang", "value": "pt-pt"}))
+def on_request(message):
+    bus.emit(message.reply("my.answer", {"value": 1}))    # to the sender
+    bus.emit(message.forward("my.event", {"value": 1}))   # same direction
 ```
 
-Why: the bus is pub/sub by default. Plain `emit` is exactly the right
-primitive. Don't reach for `wait_for_response` "just in case" — you would be
-adding a timeout that has nothing to wait for.
+Both keep the context, and so the session. See [Derivations](messages.md#derivations).
 
-## Always preserve context — use `reply`/`forward`
+## One session for each user
 
-You are inside a handler and want to emit a follow-up message.
+A service with many users keeps its own sessions. `SessionManager` does not store named sessions.
 
 ```python
-def on_query(message):
-    answer = compute(message.data["q"])
-    bus.emit(message.response({"answer": answer}))
+from ovos_bus_client.session import Session
+
+sessions = {}
+
+def ask(user_id, text):
+    session = sessions.setdefault(user_id, Session(session_id=user_id))
+    bus.emit(Message("recognizer_loop:utterance",
+                     {"utterances": [text], "lang": session.lang},
+                     {"session": session.serialize()}))
+
+def on_speak(message):
+    session = Session.from_message(message)
+    if session.session_id in sessions:
+        sessions[session.session_id] = session
+
+bus.on("speak", on_speak)
 ```
 
-Why: `message.response` (and `reply` / `forward`) copies `context`,
-preserving the session, source, destination, and any custom routing
-metadata. Hand-rolling a fresh `Message(...)` strips that, and silently
-breaks multi-user / multi-device deployments.
+## Wait for an event
 
-Rule of thumb: if you are reacting to a message, you should be calling one of
-`message.reply`, `message.forward`, `message.response`, or `message.publish`.
-
-## Scope by session
-
-You have a multi-user deployment (HiveMind, chat agents, multiple sites). You
-need every emitted message to belong to one user's session.
+Make the waiter before the action, or a fast event is lost:
 
 ```python
-from ovos_bus_client.session import Session, SessionManager
+from ovos_bus_client.client.waiter import MessageWaiter
 
-def handle_external_request(external_session_id, utterance):
-    sess = SessionManager.sessions.get(external_session_id) \
-        or Session(session_id=external_session_id)
-    SessionManager.update(sess)
-
-    bus.emit(Message(
-        "recognizer_loop:utterance",
-        {"utterances": [utterance], "lang": sess.lang},
-        {"session": sess.serialize()},
-    ))
+waiter = MessageWaiter(bus, "recognizer_loop:audio_output_end")
+bus.emit(Message("speak", {"utterance": "Hello"}))
+done = waiter.wait(timeout=30)
 ```
 
-Why: `SessionManager.sessions` is the single store. Looking up by key (rather
-than minting a fresh `Session(uuid4())`) keeps multi-turn skill state coherent
-across calls. See [Sessions](session.md) for the full picture.
+## Connection events
 
-## Wait for a side-effect
-
-You emit an action and want to confirm a downstream event fired.
+`MessageBusClient` reconnects after a lost connection. Subscribe to the local events to follow it:
 
 ```python
-waiter = MessageWaiter(bus, "mycroft.audio.service.playing")
-bus.emit(Message("mycroft.audio.service.play", {"tracks": ["http://..."]}))
-played = waiter.wait(timeout=5.0)
+bus.on("open", lambda: print("connected"))
+bus.on("close", lambda: print("closed"))
+bus.on("reconnecting", lambda: print("reconnecting"))
 ```
 
-Why: construct the waiter **before** emitting so you don't miss a fast
-response. `bus.wait_for_response` does this for you when the reply type
-follows the `.response` convention; for arbitrary downstream events, build
-the waiter explicitly.
+See [Reconnect](client.md#reconnect). The [async client](async_client.md) does not reconnect.
 
-## Reconnect on disconnect
+## Long work
 
-`MessageBusClient` does not auto-reconnect. For a long-lived daemon:
+Handlers run in a thread pool. Give slow work its own thread or queue, so that it does not hold the pool.
+
+## See all traffic
 
 ```python
-import time
-from ovos_bus_client import MessageBusClient
-
-while True:
-    bus = MessageBusClient()
-    try:
-        bus.run_forever()    # blocks until the socket dies
-    except Exception:
-        pass
-    time.sleep(2)
+bus.on("message", lambda raw: print(raw))
 ```
 
-Why: keeping it explicit in your code beats hiding it inside the client — you
-control the backoff, you can log, you can decide to give up. For production,
-prefer a process supervisor (systemd, Docker restart policies).
+`message` carries the JSON string of each received message. It skips the [marked copies](namespace-migration.md).
 
-## Long-running work in a handler
+## Test
 
-Handlers run on the bus thread. Anything you do that blocks blocks the bus.
+Use [`FakeBus`](testing.md) in tests.
 
-```python
-import threading
-
-def on_query(message):
-    threading.Thread(target=_handle, args=(message,), daemon=True).start()
-
-def _handle(message):
-    result = slow_io()
-    bus.emit(message.response({"result": result}))
-```
-
-Why: short-circuits the bus loop so the next message can be dispatched while
-your handler is still computing. If you spawn lots of these, use a thread pool
-(`concurrent.futures.ThreadPoolExecutor`) so you don't unbounded-spawn under
-load.
-
-## Catch every message for debugging
-
-```python
-def log_everything(raw_json):
-    print("BUS:", raw_json)
-
-bus.on("message", log_everything)
-```
-
-Why: the literal event name `"message"` receives the raw JSON before the
-parsed-type dispatch (`ovos_bus_client/client/client.py:143`). Subscribe here
-when you want to log or audit traffic without listing every type by hand.
-
-## Testing without a real bus
-
-Use `ovos_utils.fakebus.FakeBus`. Same API surface as `MessageBusClient`,
-purely in-memory, no sockets. See [Testing](testing.md).
+---
+[← Prev](scripts.md) · [Home](index.md) · [Next →](testing.md)

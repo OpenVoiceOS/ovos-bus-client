@@ -1,161 +1,87 @@
 # Messages
 
-Reference for the `Message` class and its helpers. The envelope shape, routing
-keys, session carrier and derivations are normatively defined by
-[**OVOS-MSG-1**](https://github.com/OpenVoiceOS/architecture/blob/dev/msg-1.md);
-the implementation here is a re-export of
-[`ovos_spec_tools.message.Message`](https://github.com/OpenVoiceOS/ovos-spec-tools)
-with `publish` attached for back-compat.
+<!-- agent-hint
+covers: Message, serialization, forward, reply, response, dig_for_message, CollectionMessage, GUIMessage, encryption helpers
+source: ovos_bus_client/message.py; ovos-spec-tools: ovos_spec_tools/message.py
+generated: no
+verify: python3 docs/check_examples.py
+see: concepts.md, waiter_and_collector.md
+-->
 
-> **Looking for the catalogue of valid message types?** That lives in
-> [**ovos-pydantic-models**](https://github.com/OpenVoiceOS/ovos-pydantic-models)
-> (full index: <https://openvoiceos.github.io/ovos-pydantic-models/>). It is
-> the authoritative, machine-readable specification of the OVOS MessageBus
-> protocol, with a Pydantic v2 model per message type. This document covers
-> the **transport** — how `Message` objects work — not the vocabulary.
+This page is the reference for the message classes. `Message` is the class of [ovos-spec-tools](https://github.com/OpenVoiceOS/ovos-spec-tools). This package adds the `publish` method and the subclasses on this page.
 
-## `Message` — `ovos_bus_client/message.py:32`
-
-The fundamental unit of communication on the bus.
-
-### Constructor
+## Message
 
 ```python
 Message(msg_type: str, data: dict = None, context: dict = None)
 ```
 
-- `msg_type` — the event name (`"speak"`, `"recognizer_loop:utterance"`, ...).
-- `data` — payload; arbitrary JSON-serialisable dict.
-- `context` — routing metadata; arbitrary JSON-serialisable dict.
+`data` and `context` default to `{}`. A `msg_type` that is not a string, or a `data` or `context` that is not a dict, raises `MalformedMessage`.
 
-Both `data` and `context` default to `{}` if omitted.
-
-### Serialisation
-
-| Method | Returns | Purpose |
-|---|---|---|
-| `m.serialize()` | `str` | JSON text suitable to send on the wire (`message.py:70`) |
-| `m.as_dict()` | `dict` | Plain dict form (`message.py:90`) |
-| `Message.deserialize(str)` | `Message` | Parse JSON text back into a `Message` (`message.py:127`) |
-
-`serialize()` and `deserialize()` are pure JSON — they neither encrypt nor
-decrypt. Any envelope encryption is a separate, deprecated layer applied at the
-transport edge by [`MessageBusClient`](client.md) — see
-[The client → Deprecated transport-edge encryption](client.md#deprecated-transport-edge-encryption).
-[`MessageBusClient.emit`](client.md#emitting) calls `serialize()` for you; you
-rarely call it directly.
-
-### Reply helpers
-
-These four methods construct a new message from an existing one, propagating
-`context` correctly. **Always prefer these over hand-building reply messages.**
-
-| Method | When to use |
+| Member | Result |
 |---|---|
-| `m.forward(msg_type, data=None)` | Re-emit the message under a new type with the **same** context (no source/destination swap). Use when you are relaying, not responding. (`message.py:148`) |
-| `m.reply(msg_type, data=None, context=None)` | Build a reply that swaps `source` ↔ `destination` and copies the rest. The standard "I am responding to this" helper. (`message.py:166`) |
-| `m.response(data=None, context=None)` | Shortcut for `m.reply(m.msg_type + ".response", ...)`. Use this to honour the `wait_for_response` convention. (`message.py:201`) |
-| `m.publish(msg_type, data, context=None)` | Like `reply` but `data` is **not** deep-copied. Slightly faster for hot paths. (`message.py:216`) |
+| `serialize()` | The message as JSON text with the keys `type`, `data` and `context` |
+| `Message.deserialize(payload)` | A `Message` from JSON text, bytes or a dict |
+| `as_dict` | The wire form as a dict. It is a property, not a method |
+
+`serialize()` raises `MalformedMessage` for a topic that is not valid. A valid topic has non-empty segments of ASCII letters, digits, `_` and `-`, joined by `.` or `:`. Two messages are equal when `msg_type`, `data` and `context` are equal.
+
+Serialization does not encrypt. The deprecated encryption is a step of the client ([Configuration](configuration.md#deprecated-encryption-keys)).
+
+## Derivations
+
+| Method | Use |
+|---|---|
+| `forward(msg_type, data=None)` | Same context, another topic. Use it to relay a message |
+| `reply(msg_type, data=None, context=None)` | Adds `context`, then swaps `source` and `destination`. Use it to answer |
+| `response(data=None, context=None)` | `reply` on `<topic>.response`, the default topic of `wait_for_response` |
+| `publish(msg_type, data, context=None)` | Deprecated. It copies the context without a swap and removes `target` |
 
 ```python
 def on_query(message):
-    answer = compute(message.data["q"])
+    answer = message.data["q"].upper()
     bus.emit(message.response({"answer": answer}))
 ```
 
-## Equality
+`forward` and `reply` also refresh the session. A message that carries the default session gets the default session that this process holds at that moment. A named session that this process bound to the message gives its own state. A `context` argument of `reply` that has a `session` key is kept as given.
 
-`Message.__eq__` compares `msg_type`, `data`, and `context`. Two messages with
-the same triple are equal regardless of object identity (`message.py:63`).
+## dig_for_message
 
-## `dig_for_message(max_records=10)` — `ovos_bus_client/message.py:258`
-
-Walks back through the call stack looking for a local variable named
-`message` of type `Message`. Returns the first one found, or `None`.
-
-Used by code that needs the "current" message but does not have it as an
-argument — for example, deeply nested skill helpers that want to know which
-session their caller was responding to.
+`dig_for_message(max_records=10)` looks in the calling frames for a `Message` argument, the nearest frame first. It reads the positional and keyword-only arguments of each frame, not the local variables. It returns `None` when it finds nothing.
 
 ```python
 from ovos_bus_client.message import dig_for_message
 
-def some_deep_helper():
-    msg = dig_for_message()
-    if msg is not None:
-        ...
+def current_topic():
+    message = dig_for_message()
+    return message.msg_type if message is not None else None
 ```
 
-Treat it as a last resort. Explicitly threading `message` through call chains
-is always clearer.
+Pass the message as an argument when you can.
 
-## `CollectionMessage` — `ovos_bus_client/message.py:279`
+## CollectionMessage
 
-A specialisation used by the collect-responses protocol. You only see this
-inside an `on_collect` handler. It carries:
+A handler that `on_collect` registers receives a `CollectionMessage`. It has the attributes `handler_id` and `query_id`. These methods build the reply, and your handler emits it:
 
-- `handler_id` — the unique ID of the handler that received the query.
-- `query_id` — the ID of the original collection query.
-
-It adds three methods used to report progress back to the caller:
-
-| Method | Purpose |
+| Method | Reply |
 |---|---|
-| `cm.success(data=None, context=None)` | Report a successful answer (`message.py:306`). |
-| `cm.failure()` | Decline to answer; remove yourself from the wait set (`message.py:327`). |
-| `cm.extend(timeout)` | Ask the caller to wait longer (`message.py:348`). |
+| `success(data=None, context=None)` | `<topic>.response` with `succeeded: true`. It adds `query`, `handler` and `succeeded` to `data` |
+| `failure()` | `<topic>.response` with `succeeded: false` |
+| `extend(timeout)` | `<topic>.handling` with a timeout. See the [limit](waiter_and_collector.md#limits) |
 
-See [Waiters and collectors](waiter_and_collector.md) for the full pattern.
+## GUIMessage
 
-## `GUIMessage` — `ovos_bus_client/message.py:371`
-
-A variant used over the GUI-specific WebSocket (port 18181 by default). Same
-shape but it serialises arguments directly at the top level rather than under
-`data` — the Qt GUI protocol expects this. You only use it via
-`GUIWebsocketClient` and `GUIInterface`.
+`GUIMessage(msg_type, **kwargs)` is the message of the GUI socket. The keyword arguments become `data`. On the wire, the data keys are at the top level, beside `type`. `GUIWebsocketClient` sends it.
 
 ## Encryption helpers
 
-`encrypt_as_dict(key, data, nonce=None)` and `decrypt_from_dict(key, data)` —
-`ovos_bus_client/message.py:128,148` — wrap an AES-GCM symmetric cipher. They
-are exported from `ovos_bus_client.message` for any direct importer (e.g.
-HiveMind), but **are not called by `Message.serialize` or
-`Message.deserialize`**, which produce and consume plain JSON.
+`encrypt_as_dict(key, data, nonce=None)` returns a dict with the hex fields `ciphertext`, `tag` and `nonce`. `decrypt_from_dict(key, data)` reverses it. When `tag` is absent, the last 16 bytes of the ciphertext are the tag. Both are in `ovos_bus_client.message`. `serialize` and `deserialize` do not call them.
 
-The OVOS core bus loop wires these helpers at the **transport edge** inside
-`MessageBusClient`, not inside `Message`. See
-[The client → Deprecated transport encryption](client.md#deprecated-transport-edge-encryption).
+## Your own topics
 
-## Validating against the protocol spec
+- Start each topic with your component name, for example your `skill_id`.
+- Name the answer topic `<topic>.response`, so that a caller does not need `reply_type`.
+- Keep session state in `context["session"]`, not in `data`.
 
-For type-safety, integration tests, or generated documentation, validate
-your messages against `ovos-pydantic-models`:
-
-```python
-from ovos_pydantic_models import SpeakMessage
-from ovos_bus_client import Message
-
-raw = Message("speak", {"utterance": "hi", "lang": "en-us"}).as_dict()
-# rename the wire field for Pydantic, which uses message_type
-raw["message_type"] = raw.pop("type")
-SpeakMessage.model_validate(raw)   # raises ValidationError if malformed
-```
-
-The dependency is optional — `ovos-bus-client` itself ships plain
-`Message` dicts. Add `ovos-pydantic-models` to your test extras when you
-want a schema gate at the boundary of your component.
-
-## Conventions for new message types
-
-When you invent a message type:
-
-- Pick a stable prefix and stick to it (your skill_id, your component name).
-- Document the `data` schema in your own README, and consider contributing
-  a Pydantic model for it to
-  [ovos-pydantic-models](https://github.com/OpenVoiceOS/ovos-pydantic-models)
-  so the wider ecosystem can validate it.
-- If you expect a reply, follow the `.response` suffix convention so callers
-  can use `wait_for_response` without specifying `reply_type`.
-- If multiple handlers might answer, follow the `.handling` suffix convention
-  (`message.py:CollectionMessage` and `client.py:on_collect`).
-- Never put session state in `data`; that belongs in `context["session"]`.
+---
+[← Prev](concepts.md) · [Home](index.md) · [Next →](client.md)

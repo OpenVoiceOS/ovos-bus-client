@@ -1,77 +1,53 @@
-# Migration from 1.x to 2.0
+# Migration from 1.x
 
-## Breaking changes in 2.0.0
+<!-- agent-hint
+covers: the modules that 2.x removes, their replacements, deprecated names, changed behaviour
+source: pyproject.toml, ovos_bus_client/__init__.py, ovos_bus_client/apis/enclosure.py, ovos_bus_client/message.py
+generated: no
+verify: python3 docs/check_examples.py
+see: messages.md, namespace-migration.md
+-->
 
-Two modules were removed from `ovos-bus-client`. Their entry points are no longer registered by this package. Install the replacement packages to restore functionality.
+This page lists what a program that uses `ovos-bus-client` 1.x must change for 2.x. The package registers command line scripts only. It registers no plugin entry points.
 
----
+## HiveMind agent protocol
 
-### ovos_bus_client.hpm — HiveMind agent protocol
-
-**Removed:** `ovos_bus_client/hpm.py` (class `OVOSProtocol`)
-
-**Why:** `ovos-bus-client` is a foundational library used throughout the OVOS stack. Having it import `hivemind-core` and `hivemind-bus-client` inverted the dependency direction.
-
-**Replacement:** [hivemind-ovos-agent-plugin](https://github.com/JarbasHiveMind/hivemind-ovos-agent-plugin)
+`ovos_bus_client.hpm` is removed. Install [hivemind-ovos-agent-plugin](https://github.com/JarbasHiveMind/hivemind-ovos-agent-plugin):
 
 ```bash
-pip install hivemind-ovos-agent-plugin
+uv pip install hivemind-ovos-agent-plugin
 ```
-
-The entry-point name `hivemind.agent.protocol` is preserved by the new package. No changes to `hivemind-core` configuration are required.
-
-**Import change:**
 
 ```python
-# 1.x
-from ovos_bus_client.hpm import OVOSProtocol
-
-# 2.0
-from hivemind_ovos_agent_plugin import OVOSAgentProtocol  # also exposes OVOSProtocol alias
+from hivemind_ovos_agent_plugin import OVOSProtocol
 ```
 
----
+## Message bus solver
 
-### ovos_bus_client.opm — Messagebus solver
-
-**Removed:** `ovos_bus_client/opm.py` (class `OVOSMessagebusSolver`)
-
-**Why:** `OVOSMessagebusSolver` inherited from the deprecated `QuestionSolver` base class and was registered under the deprecated `neon.plugin.solver` entry-point group. It also lacked multi-turn `Session` state.
-
-**Replacement:** [ovos-messagebus-chat-plugin](https://github.com/OpenVoiceOS/ovos-messagebus-chat-plugin)
+`ovos_bus_client.opm` and its `neon.plugin.solver` entry point are removed. [ovos-messagebus-chat-plugin](https://github.com/OpenVoiceOS/ovos-messagebus-chat-plugin) provides a chat engine in the `opm.agents.chat` group, under the name `ovos-messagebus`. It is not a solver, so change the configuration that names the old solver. PyPI has prereleases of it only:
 
 ```bash
-pip install ovos-messagebus-chat-plugin
+uv pip install --prerelease=allow ovos-messagebus-chat-plugin
 ```
 
-The replacement implements the modern `ChatEngine` interface (`opm.agents.chat`) and preserves per-session OVOS `Session` state via `SessionManager` keyed by `session_id`, enabling correct multi-turn conversation.
+## Deprecated names
 
-**Entry-point change:**
-
-| 1.x | 2.0 |
+| Name | Use |
 |---|---|
-| `neon.plugin.solver` | `opm.agents.chat` |
+| `Message.publish` | `Message.forward` or `Message.reply` |
+| `ovos_bus_client.apis.enclosure.EnclosureAPI` | `ovos_gui_api_client.EnclosureAPI` |
+| `schedule_event` and the other deprecated scheduler methods | [`schedule`](scheduler.md) |
+| `ClassicAudioServiceInterface` | `OCPInterface` |
+| `Session.context`, `active_skills`, `utterance_states` | `intent_context`, `active_handlers`, `response_mode` |
+| `websocket.secret_key` | No replacement. See [Deprecated encryption keys](configuration.md#deprecated-encryption-keys) |
 
-No old entry point is preserved. Update any persona or pipeline configuration that referenced `ovos-solver-bus-plugin` under the solver group to use the chat-engine group instead.
+## Changed behaviour
+
+- `Message.serialize` and `Message.deserialize` handle plain JSON. The deprecated encryption is in the client, at the socket ([OVOS-MSG-1 §1](https://github.com/OpenVoiceOS/architecture/blob/dev/msg-1.md#1-scope) excludes encryption from the message).
+- `SessionManager` holds the default session only. See [Sessions](session.md#sessionmanager).
+- The client bridges the [two names](namespace-migration.md) of a topic.
+
+A client of the stable release 1.5.0 sends `ovos.session.sync` when it connects. It overwrites the default session of an orchestrator that runs this package from 2.11.13a1 ([#500](https://github.com/OpenVoiceOS/ovos-bus-client/issues/500)). Upgrade each client on the bus.
 
 ---
-
-### Encryption: moved from `Message` to the transport edge
-
-[`Message.serialize` and `Message.deserialize`](messages.md#serialisation) produce
-and consume pure JSON — they have never encrypted or decrypted the envelope.
-The legacy AES-GCM wrapper (controlled by
-[`websocket.secret_key`](configuration.md#deprecated-websocketsecret_key-and-websocketallow_unencrypted))
-was always a transport-level concern
-([OVOS-MSG-1 §1 Scope](https://github.com/OpenVoiceOS/architecture/blob/dev/msg-1.md#1-scope)
-explicitly excludes encryption from the message-object spec); it is now
-explicitly placed at the transport edge inside
-[`MessageBusClient` and `GUIWebsocketClient`](client.md)
-via `_maybe_encrypt` / `_maybe_decrypt`
-(`ovos_bus_client/client/client.py:52,67`). See
-[The client → Deprecated transport-edge encryption](client.md#deprecated-transport-edge-encryption)
-for the full hook layout.
-
-The scheme is deprecated. If your deployment set `websocket.secret_key`, you
-will see `DeprecationWarning` on every encrypted send or receive. Remove the
-key to suppress the warning. For remote-access security, use HiveMind instead.
+[← Prev](testing.md) · [Home](index.md) · [Next →](namespace-migration.md)
