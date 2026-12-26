@@ -48,9 +48,9 @@ The class also has the transformer lists of OVOS-TRANSFORM-1, `fallback_handlers
 
 ### Defaults
 
-`Session()` fills these values when you do not give them.
+`Session()` fills these values when you do not give them. The last column is the value for a key that no configuration file sets. The `mycroft.conf` file inside `ovos-config` sets some of these keys. Without your own configuration, `lang` is `en-US`, `time_format` is `half` and `date_format` is `MDY`. That file also sets `intents.pipeline`, `skills.blacklisted_skills` and `location`.
 
-| Attribute | Source | Default |
+| Attribute | Source | Value when the key is absent |
 |---|---|---|
 | `session_id` | A random UUID | |
 | `lang` | `lang` | `en-us`, normalized |
@@ -120,7 +120,7 @@ A removal does not delete the key. It sets the entry to `null`. OVOS-CONTEXT-1 Â
 |---|---|
 | `get(message=None)` | The session of a message. Without one, it looks in the calling frames, then returns the default session |
 | `get_default_session()` | The default session |
-| `update(session)` | Stores the state of a default session. A named session is returned and not stored |
+| `update(sess)` | Stores the state of a default session. A named session is returned and not stored |
 | `reset_default_session()` | Replaces the default session and broadcasts it |
 | `fold_inbound(message)` | For the orchestrator: merges an inbound default session into the store |
 | `held_session(session_id)` | The object that this process holds for an id |

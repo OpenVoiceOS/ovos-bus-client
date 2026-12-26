@@ -21,7 +21,7 @@ Message(msg_type: str, data: dict = None, context: dict = None)
 | Member | Result |
 |---|---|
 | `serialize()` | The message as JSON text with the keys `type`, `data` and `context` |
-| `Message.deserialize(payload)` | A `Message` from JSON text, bytes or a dict |
+| `Message.deserialize(value)` | A `Message` from JSON text, bytes or a dict |
 | `as_dict` | The wire form as a dict. It is a property, not a method |
 
 `serialize()` raises `MalformedMessage` for a topic that is not valid. A valid topic has non-empty segments of ASCII letters, digits, `_` and `-`, joined by `.` or `:`. Two messages are equal when `msg_type`, `data` and `context` are equal.

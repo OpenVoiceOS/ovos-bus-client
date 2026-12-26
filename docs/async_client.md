@@ -81,7 +81,7 @@ An exception from a handler goes to the `error` event. A built-in listener logs 
 
 | Call | Result |
 |---|---|
-| `await wait_for_message(topic, timeout=3.0)` | The next message of the topic, or `None` |
+| `await wait_for_message(message_type, timeout=3.0)` | The next message of the topic, or `None` |
 | `await wait_for_response(message, reply_type=None, timeout=3.0)` | Sends `message`. The first reply, or `None` |
 | `await collect_responses(message, min_timeout=0.2, max_timeout=3.0, direct_return_func=None)` | A list with one reply from each handler |
 

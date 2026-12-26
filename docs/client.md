@@ -54,10 +54,10 @@ A send error is logged. It is not raised. `flush(timeout=5.0)` waits until the q
 
 | Call | Effect |
 |---|---|
-| `on(topic, handler)` | Calls `handler(message)` for each message of the topic |
-| `once(topic, handler)` | Calls the handler one time |
-| `remove(topic, handler)` | Removes the handler |
-| `remove_all_listeners(topic)` | Removes all handlers of the topic |
+| `on(event_name, func)` | Calls `func(message)` for each message of the topic |
+| `once(event_name, func)` | Calls the handler one time |
+| `remove(event_name, func)` | Removes the handler |
+| `remove_all_listeners(event_name)` | Removes all handlers of the topic |
 
 These local events also exist. They are not bus messages:
 
@@ -75,10 +75,10 @@ A handler that you register on both the old and the `ovos.*` name of a topic run
 
 | Call | Result |
 |---|---|
-| `wait_for_message(topic, timeout=3.0)` | The next message of the topic, or `None` |
+| `wait_for_message(message_type, timeout=3.0)` | The next message of the topic, or `None` |
 | `wait_for_response(message, reply_type=None, timeout=3.0)` | Sends `message`. The first reply, or `None` |
 | `collect_responses(message, min_timeout=0.2, max_timeout=3.0, direct_return_func=...)` | A list with one reply from each handler |
-| `on_collect(topic, handler, timeout=2)` | Registers a handler for `collect_responses` |
+| `on_collect(event_name, func, timeout=2)` | Registers a handler for `collect_responses` |
 
 `reply_type` is a topic or a list of topics. The default is `<topic>.response`. See [Waiters and collectors](waiter_and_collector.md).
 
@@ -124,10 +124,10 @@ send("speak", {"utterance": "hello"})
 | `get_mycroft_bus(host, port, route, ssl)` | Returns a client that runs on a thread |
 | `send_message(message, data, context, bus)` | Sends a message |
 | `wait_for_reply(message, reply_type, timeout, bus)` | Sends and returns the reply |
-| `listen_for_message(topic, handler, bus)` | Calls the handler for each message. It returns the bus |
-| `listen_once_for_message(topic, handler, bus)` | The same, one time |
-| `send_binary_data_message(data, msg_type, msg_data, msg_context, bus)` | Sends bytes as hex in `data["binary"]` |
-| `send_binary_file_message(path, msg_type, msg_context, bus)` | Sends the content of a file |
+| `listen_for_message(msg_type, handler, bus)` | Calls the handler for each message. It returns the bus |
+| `listen_once_for_message(msg_type, handler, bus)` | The same, one time |
+| `send_binary_data_message(binary_data, msg_type, msg_data, msg_context, bus)` | Sends bytes as hex in `data["binary"]` |
+| `send_binary_file_message(filepath, msg_type, msg_context, bus)` | Sends the content of a file |
 | `decode_binary_message(message)` | Returns the bytes |
 
 ---

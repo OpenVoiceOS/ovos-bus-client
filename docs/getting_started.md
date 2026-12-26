@@ -33,7 +33,7 @@ def on_speak(message):
 bus.on("speak", on_speak)
 ```
 
-`bus.on` takes any topic name. `bus.once` calls the handler one time. `bus.remove(topic, handler)` removes it. The literal name `"message"` receives each message as a JSON string.
+`bus.on` takes any topic name. `bus.once` calls the handler one time. `bus.remove("speak", on_speak)` removes the handler. The literal name `"message"` receives each message as a JSON string.
 
 ## Ask for one reply
 
