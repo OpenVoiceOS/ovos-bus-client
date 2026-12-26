@@ -9,6 +9,7 @@ the same id replaces that handler rather than leaving a second one behind.
 part of an existing schedule and leaves the rest, including its phase, where
 it was.
 """
+from collections import OrderedDict
 from datetime import datetime
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
@@ -25,6 +26,9 @@ DEFAULT_TIMEOUT = 3.0
 #: seconds to wait when only asking whether a scheduler is there at all
 PRESENCE_TIMEOUT = 0.5
 
+#: how many schedules sharing one event a handler remembers the last fire of
+REMEMBERED_SCHEDULES = 100
+
 
 class SchedulerError(RuntimeError):
     """A scheduler request that was refused, or that went unanswered.
@@ -37,6 +41,33 @@ class SchedulerError(RuntimeError):
         super().__init__(f"{error}: {reason}")
         self.error = error
         self.reason = reason
+
+
+def ignore_repeated_fires(handler: Callable[[Message], None],
+                          last_due: OrderedDict) -> Callable[[Message], None]:
+    """Run ``handler`` once per (``id``, ``due``) of the fired event.
+
+    A scheduler that stops between a fire and its record fires that
+    occurrence again when it starts, and nothing earlier (§5.1). So the last
+    ``due`` of each schedule is enough to recognize the repeat. ``last_due``
+    maps schedule ids to it and is updated here.
+
+    A message that names no occurrence always reaches the handler.
+    """
+    def wrapper(message: Message):
+        fire = message.context.get("scheduler") or {}
+        schedule_id, due = fire.get("id"), fire.get("due")
+        if due is not None:
+            if last_due.pop(schedule_id, None) == due:
+                last_due[schedule_id] = due
+                LOG.debug(f"ignoring a repeated fire: {schedule_id} due {due}")
+                return
+            last_due[schedule_id] = due
+            if len(last_due) > REMEMBERED_SCHEDULES:
+                last_due.popitem(last=False)
+        handler(message)
+
+    return wrapper
 
 
 class SchedulerClient:
@@ -59,6 +90,9 @@ class SchedulerClient:
         #: the event each schedule this client created is subscribed on, so
         #: that cancelling or replacing one can take its handler with it
         self._handled_events = {}
+        #: per recurring schedule, the last fires its handler ran for; kept
+        #: when the handler is replaced, dropped when the schedule is cancelled
+        self._last_due = {}
         self._presence = None
 
     def set_bus(self, bus):
@@ -114,6 +148,12 @@ class SchedulerClient:
         an occurrence due immediately is not lost. When the same
         ``schedule_id`` is scheduled again with a handler, the previous
         handler is dropped instead of accumulating.
+
+        A scheduler that stops at the wrong moment fires one occurrence
+        twice (§5.1). The handler does not run for the repeat while this
+        client lives. A client created since then cannot recognize it, so a
+        handler whose effect must not happen twice across a restart of its
+        own process stores ``context["scheduler"]["due"]`` itself.
 
         Without ``schedule_id`` the component keeps one schedule per event,
         derived from the event name and never from the handler, so scheduling
@@ -222,6 +262,7 @@ class SchedulerClient:
         not an error.
         """
         self._release_handler(schedule_id)
+        self._last_due.pop(schedule_id, None)
         answer = self._request(topics.SCHEDULER_CANCEL, {"id": schedule_id})
         return answer["existed"]
 
@@ -326,6 +367,11 @@ class SchedulerClient:
         wrapped = create_basic_wrapper(
             handler,
             lambda err: LOG.exception(f"error in scheduled event handler: {err}"))
+        if once:
+            self._last_due.pop(schedule_id, None)
+        else:
+            wrapped = ignore_repeated_fires(
+                wrapped, self._last_due.setdefault(schedule_id, OrderedDict()))
         self.events.add(event, wrapped, once=once)
         self._handled_events[schedule_id] = event
 

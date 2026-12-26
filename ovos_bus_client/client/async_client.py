@@ -19,11 +19,6 @@ from ovos_utils import json_dumps
 from ovos_utils.log import LOG, log_deprecation
 
 try:
-    from pyee.asyncio import AsyncIOEventEmitter
-except ImportError:
-    from pyee import AsyncIOEventEmitter
-
-try:
     import websockets
     from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 except ImportError:
@@ -36,15 +31,18 @@ from ovos_spec_tools.intent_topics import (canonical_intent_topic,
                                            is_intent_topic)
 from ovos_spec_tools.messages import NamespaceTranslator
 
-from ovos_bus_client.client.client import (_bus_flag,
+from ovos_bus_client.client.client import (_as_text,
+                                           _bus_flag,
                                            _compute_legacy_intent_twin,
                                            _compute_legacy_namespace_twin,
                                            _verbatim_copy,
                                            INTENT_COMPAT_TWIN_KEY,
                                            NAMESPACE_COMPAT_TWIN_KEY,
                                            twin_witness_book)
+from ovos_bus_client.client.collector import namespace_counterpart
+from ovos_bus_client.client.error_guard import GuardedAsyncIOEmitter
 from ovos_bus_client.conf import load_message_bus_config, MessageBusClientConf
-from ovos_bus_client.message import Message, CollectionMessage
+from ovos_bus_client.message import Message, CollectionMessage, MalformedMessage
 from ovos_bus_client.session import (SessionManager, Session, DEFAULT_SESSION_ID,
                                      MalformedSession, resolve_session_id,
                                      session_carrier, _NEXT_MAJOR_VERSION)
@@ -126,6 +124,8 @@ class AsyncMessageCollector:
         self._queue: asyncio.Queue = asyncio.Queue()
         self.message = message
         self.message.context["__collect_id__"] = self.collect_id
+        counterpart = namespace_counterpart(message.msg_type)
+        self._counterparts = [counterpart] if counterpart else []
 
     def _register_handler(self, msg: Message):
         handler_id = msg.data["handler"]
@@ -144,15 +144,19 @@ class AsyncMessageCollector:
                 self._queue.put_nowait(None)
                 self._all_collected.set()
 
+    def _spellings(self) -> List[str]:
+        """The topics a handler may answer on: the request's own, then its counterpart."""
+        return [self.message.msg_type, *self._counterparts]
+
     def _setup(self):
-        base = self.message.msg_type
-        self.bus.on(base + ".handling", self._register_handler)
-        self.bus.on(base + ".response", self._receive_response)
+        for topic in self._spellings():
+            self.bus.on(topic + ".handling", self._register_handler)
+            self.bus.on(topic + ".response", self._receive_response)
 
     def _teardown(self):
-        base = self.message.msg_type
-        self.bus.remove(base + ".handling", self._register_handler)
-        self.bus.remove(base + ".response", self._receive_response)
+        for topic in self._spellings():
+            self.bus.remove(topic + ".handling", self._register_handler)
+            self.bus.remove(topic + ".response", self._receive_response)
 
     async def collect(self) -> List[Message]:
         """Emit the query and wait for all registered handlers to respond."""
@@ -210,7 +214,9 @@ class AsyncMessageBusClient:
 
         self.config = MessageBusClientConf(config.host, config.port,
                                            config.route, config.ssl)
-        self.emitter = AsyncIOEventEmitter()
+        self.emitter = GuardedAsyncIOEmitter()
+        # pyee re-raises a handler error out of emit() when "error" has no listener
+        self.emitter.on("error", self._log_handler_error)
         self._ws: Optional[websockets.WebSocketClientProtocol] = None
         self._connected = asyncio.Event()
         self._listen_task: Optional[asyncio.Task] = None
@@ -248,6 +254,10 @@ class AsyncMessageBusClient:
                         "and will stop being served",
                         _NEXT_MAJOR_VERSION)
         self.on("ovos.session.update_default", self._on_default_session_update)
+
+    @staticmethod
+    def _log_handler_error(exc: Exception):
+        LOG.error("AsyncMessageBusClient handler raised: %r", exc, exc_info=exc)
 
     @staticmethod
     def build_url(host: str, port: int, route: str, ssl: bool) -> str:
@@ -316,7 +326,14 @@ class AsyncMessageBusClient:
             self.emitter.emit("close")
 
     async def _on_message(self, raw: str):
-        parsed = Message.deserialize(raw)
+        raw = _as_text(raw)
+        if raw is None:
+            return
+        try:
+            parsed = Message.deserialize(raw)
+        except MalformedMessage as e:
+            LOG.warning("discarding malformed bus message: %s", e)
+            return
         # see MessageBusClient._take_inbound_session -- the §5.1 arrival fold
         # is orchestrator-intake-only; this client only tracks named sessions.
         try:

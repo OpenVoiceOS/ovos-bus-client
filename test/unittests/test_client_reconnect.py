@@ -241,6 +241,57 @@ class TestReconnectLoopDoesNotNest(TestCase):
         bus.create_client.assert_not_called()
 
 
+class TestReconnectAfterACloseFrame(TestCase):
+    """websocket-client older than 1.9.1 reports a close frame from the
+    server through on_close only, with no on_error call."""
+
+    def test_on_close_schedules_a_reconnect(self):
+        bus = _mocked_client()
+        bus.on_close(bus.client, 1000, "bye")
+        self.assertEqual(bus._reconnect_delay, 0.0)
+
+    def test_on_close_schedules_nothing_when_closing(self):
+        bus = _mocked_client()
+        bus._closing = True
+        bus.on_close(bus.client, 1000, "bye")
+        self.assertIsNone(bus._reconnect_delay)
+
+    def test_error_then_close_advances_the_backoff_once(self):
+        bus = _mocked_client()
+        bus.retry = bus.RECONNECT_INITIAL_S
+        bus.on_error(ConnectionResetError())
+        delay = bus._reconnect_delay
+        bus.on_close(bus.client, None, None)
+        self.assertEqual(bus._reconnect_delay, delay)
+        self.assertEqual(bus.retry, bus.RECONNECT_INITIAL_S * 2)
+
+    def test_run_forever_reconnects_after_a_close_frame(self):
+        opened = threading.Event()
+
+        class App:
+            runs = 0
+            keep_running = True
+
+            def close(self):
+                opened.set()
+
+            def run_forever(self, **_kwargs):
+                App.runs += 1
+                if App.runs == 1:
+                    bus.on_close(self, 1000, "bye")
+                    return
+                opened.set()
+                threading.Event().wait(5)
+
+        bus = _mocked_client()
+        bus.create_client = App
+        bus.client = App()
+        t = bus.run_in_thread()
+        self.assertTrue(opened.wait(5), "client did not reconnect")
+        self.assertEqual(App.runs, 2)
+        bus.close()
+
+
 # --- end to end over a real socket -----------------------------------------
 
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"

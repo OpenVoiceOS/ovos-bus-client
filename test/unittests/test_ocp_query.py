@@ -4,6 +4,11 @@ import unittest
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
+import pytest
+from ovos_utils.fakebus import FakeBus
+from ovos_utils.ocp import MediaType
+
+from ovos_bus_client.apis.ocp import OCPQuery
 from ovos_bus_client.message import Message
 
 
@@ -100,13 +105,12 @@ class TestOCPQueryHandlers(TestCase):
         self.assertFalse(self.q.searching)
 
     def test_handle_search_end_removes_skill(self):
-        self.q.active_skills["music.skill"] = MagicMock()
-        # the lock is actually expected to be a real lock; replace with one
-        import threading
-        self.q.active_skills["music.skill"] = threading.Lock()
-        self.q.handle_skill_search_end(
-            Message("e", {"skill_id": "music.skill"})
-        )
+        self.q.searching = True
+        self.q.handle_skill_search_start(Message("s", {"skill_id": "music.skill"}))
+        self.q.handle_skill_response(Message("r", {
+            "phrase": "play music", "skill_id": "music.skill", "searching": False}))
+        self.assertIn("music.skill", self.q.active_skills)
+        self.q.handle_skill_search_end(Message("e", {"skill_id": "music.skill"}))
         self.assertNotIn("music.skill", self.q.active_skills)
 
     def test_results_filters_empty(self):
@@ -124,7 +128,9 @@ class TestOCPQueryEventLifecycle(TestCase):
         q.register_events()
         self.assertEqual(bus.on.call_count, 3)
         q.remove_events()
-        self.assertEqual(bus.remove_all_listeners.call_count, 3)
+        self.assertEqual([c.args for c in bus.remove.call_args_list],
+                         [c.args for c in bus.on.call_args_list])
+        bus.remove_all_listeners.assert_not_called()
 
 
 class TestOCPQueryWait(TestCase):
@@ -140,6 +146,115 @@ class TestOCPQueryWait(TestCase):
         q.search_start = time.time() - 100  # way past
         q.wait()
         self.assertFalse(q.searching)
+
+
+class TestParallelQueries(TestCase):
+    """Two queries on one bus. The messages have the keys that
+    OVOSCommonPlaybackSkill sends: a start and an end name no phrase."""
+
+    def setUp(self):
+        self.bus = FakeBus()
+        self.a = self._query("play jazz")
+        self.b = self._query("play rock")
+
+    def _query(self, phrase):
+        with patch("ovos_bus_client.apis.ocp.is_gui_running", return_value=False), \
+             patch("ovos_bus_client.apis.ocp.is_gui_connected", return_value=False):
+            return OCPQuery(phrase, self.bus, media_type=MediaType.MUSIC,
+                            config={"max_timeout": 10})
+
+    def _send(self, query, skill_id=None):
+        query.send(skill_id=skill_id, source_message=Message("recognizer_loop:utterance"))
+
+    def _start(self, skill_id="s"):
+        self.bus.emit(Message("ovos.common_play.skill.search_start", {"skill_id": skill_id}))
+
+    def _end(self, skill_id="s"):
+        self.bus.emit(Message("ovos.common_play.skill.search_end", {"skill_id": skill_id}))
+
+    def _answer(self, phrase, uri=None, skill_id="s"):
+        data = {"phrase": phrase, "skill_id": skill_id, "searching": False}
+        if uri:
+            data["results"] = [{"uri": uri, "match_confidence": 50}]
+        self.bus.emit(Message("ovos.common_play.query.response", data))
+
+    def _uris(self, query):
+        return [r["uri"] for reply in query.results for r in reply["results"]]
+
+    def test_each_query_gets_its_results_before_its_timeout(self):
+        begin = time.time()
+        self._send(self.a)
+        self._send(self.b)
+        self._start()
+        self._answer("play jazz", "jazz.mp3")
+        self._end()
+        self.assertFalse(self.a.searching)
+        self.assertTrue(self.b.searching, "the end of A ended B")
+        self.a.wait()  # removes the handlers of A only
+
+        self._start()
+        self._answer("play rock", "rock.mp3")
+        self._end()
+        self.b.wait()
+        self.assertEqual(self._uris(self.a), ["jazz.mp3"])
+        self.assertEqual(self._uris(self.b), ["rock.mp3"])
+        self.assertLess(time.time() - begin, 5)
+
+    def test_a_skill_that_searches_for_both_ends_each_query_after_its_results(self):
+        self._send(self.a)
+        self._send(self.b)
+        self._start()
+        self._start()
+        self._answer("play rock", "rock1.mp3")
+        self._answer("play jazz", "jazz.mp3")
+        self._end()
+        self.assertTrue(self.b.searching)
+        self._answer("play rock", "rock2.mp3")
+        self._end()
+        self.assertFalse(self.a.searching)
+        self.assertFalse(self.b.searching)
+        self.assertEqual(self._uris(self.b), ["rock1.mp3", "rock2.mp3"])
+
+    def test_a_query_to_one_skill_does_not_wait_for_the_others(self):
+        self._send(self.a)
+        self._send(self.b, skill_id="s")
+        self._start("other")
+        self._start()
+        self._answer("play rock", "rock.mp3")
+        self._end()
+        self.assertFalse(self.b.searching)
+
+    def test_the_end_can_come_before_the_answer(self):
+        self._send(self.a)
+        self._start()
+        self._end()
+        self._answer("play jazz")
+        self.assertFalse(self.a.searching)
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError,
+                       reason="https://github.com/OpenVoiceOS/ovos-bus-client/issues/495")
+    def test_an_earlier_search_of_a_skill_does_not_end_a_later_query(self):
+        self._start()  # for the query of someone else, before A
+        self._send(self.a)
+        self._start()
+        self._answer("play jazz", "jazz1.mp3")
+        self._end()  # the end of the earlier search
+        self.assertTrue(self.a.searching, "the end of the earlier search ended A")
+
+    def test_a_query_leaves_the_listeners_of_others(self):
+        topics = ("ovos.common_play.skill.search_start",
+                  "ovos.common_play.skill.search_end",
+                  "ovos.common_play.query.response")
+        seen = []
+        for topic in topics:
+            self.bus.on(topic, lambda m: seen.append(m.msg_type))
+        self._send(self.a)
+        self.a.searching = False
+        self.a.wait()
+        self._start()
+        self._answer("play jazz")
+        self._end()
+        self.assertEqual(sorted(seen), sorted(topics))
 
 
 if __name__ == "__main__":

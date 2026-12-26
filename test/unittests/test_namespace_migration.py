@@ -318,11 +318,11 @@ class TestRemove(unittest.TestCase):
         c._remove_normal = MagicMock()
         public = MagicMock()
         collector = MagicMock()        # the wrapper on_collect() would build
-        c.wrapped_funcs[public] = collector
+        c.wrapped_funcs[("ovos.utterance.speak", public)] = collector
         c.on("ovos.utterance.speak", collector)   # registers dedup wrapper
         c.remove("ovos.utterance.speak", public)  # remove by the PUBLIC func
         self.assertNotIn(collector, c._dedup_registrations)
-        self.assertNotIn(public, c.wrapped_funcs)
+        self.assertNotIn(("ovos.utterance.speak", public), c.wrapped_funcs)
         self.assertEqual(c._remove_normal.call_count, 1)
 
 

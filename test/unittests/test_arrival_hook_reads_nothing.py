@@ -11,6 +11,7 @@ one time per message (from the handler's ``SessionManager.get``).
 """
 import copy
 import logging
+import threading
 import unittest
 from unittest.mock import MagicMock
 
@@ -45,19 +46,28 @@ class TestArrivalHookReadsNothing(unittest.TestCase):
         self.bus.connected_event.set()
 
     def _deliver(self, topic, carrier, context_lang="pt-PT"):
-        """Put one message through on_message; return what the handler saw."""
+        """Put one message through on_message; return what the handler saw.
+
+        The bus runs handlers on an executor thread, so wait for the handler
+        to finish before the caller reads the log records.
+        """
         seen = {}
+        done = threading.Event()
 
         def handler(message):
-            seen["carrier"] = message.context.get("session")
-            seen["session"] = SessionManager.get(message)
+            try:
+                seen["carrier"] = message.context.get("session")
+                seen["session"] = SessionManager.get(message)
+            finally:
+                done.set()
 
         self.bus.on(topic, handler)
         raw = Message(topic, {"utterances": ["hello"]},
                       {"session": copy.deepcopy(carrier),
                        "lang": context_lang}).serialize()
         self.bus.on_message(raw)
-        self.assertIn("carrier", seen, "handler did not run")
+        self.assertTrue(done.wait(5), "handler did not finish")
+        self.assertIn("session", seen, "handler failed")
         return seen
 
     def test_one_malformed_field_logs_one_warn_record(self):

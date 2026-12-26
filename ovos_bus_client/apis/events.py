@@ -8,6 +8,7 @@ behaviour for one stable cycle and warn, naming their replacement.
 """
 import time
 import warnings
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from typing import Callable, Optional, Union
 
@@ -16,7 +17,8 @@ from ovos_utils.log import LOG, log_deprecation
 from ovos_config.locale import get_config_tz
 from ovos_utils.time import now_local
 
-from ovos_bus_client.apis.scheduler import SchedulerClient, SchedulerError
+from ovos_bus_client.apis.scheduler import (
+    SchedulerClient, SchedulerError, ignore_repeated_fires)
 from ovos_bus_client.message import Message
 from ovos_bus_client.util.scheduled_events import topics
 from ovos_bus_client.util.scheduled_events.legacy import LEGACY_REMOVAL_VERSION
@@ -47,6 +49,18 @@ class EventSchedulerInterface(SchedulerClient):
         """
         # TODO: Is a null name valid or should it raise an exception?
         return self.skill_id + ':' + (name or '')
+
+    def _remove_own_handlers(self, unique_name: str) -> bool:
+        """Remove the handlers this interface registered under ``unique_name``.
+
+        An intent of the same skill can share the topic, so EventContainer.remove,
+        which drops every listener of the topic, must not be used.
+        """
+        own = [entry for entry in self.events.events if entry[0] == unique_name]
+        for entry in own:
+            self.bus.remove(*entry)
+            self.events.events.remove(entry)
+        return bool(own)
 
     def _schedule_event(self, handler: Callable[..., None],
                         when: Union[datetime, int, float],
@@ -91,7 +105,17 @@ class EventSchedulerInterface(SchedulerClient):
                           f'{e}')
 
         wrapped = create_basic_wrapper(handler, on_error)
-        self.events.add(unique_name, wrapped, once=not repeat_interval)
+        if repeat_interval:
+            self.events.add(unique_name,
+                            ignore_repeated_fires(wrapped, OrderedDict()))
+        else:
+            def once_wrapper(message):
+                # removed before the call, so the handler may re-schedule itself;
+                # a wrapper that an earlier one already removed does not run
+                if self._remove_own_handlers(unique_name):
+                    wrapped(message)
+
+            self.events.add(unique_name, once_wrapper)
         event_data = {'time': when.timestamp(),  # Epoch timestamp
                       'event': unique_name,
                       'repeat': repeat_interval,
@@ -189,7 +213,7 @@ class EventSchedulerInterface(SchedulerClient):
         data = {'event': unique_name}
         if name in self.scheduled_repeats:
             self.scheduled_repeats.remove(name)
-        if self.events.remove(unique_name):
+        if self._remove_own_handlers(unique_name):
             message = self._get_source_message()
             self.bus.emit(message.forward(topics.LEGACY_REMOVE, data))
 

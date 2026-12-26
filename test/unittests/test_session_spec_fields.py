@@ -10,6 +10,7 @@
 """
 import time
 from unittest import TestCase
+from unittest.mock import patch
 
 from ovos_spec_tools.session import Session as SpecSession
 from ovos_bus_client.session import (Session, UtteranceState,
@@ -315,6 +316,119 @@ class TestActiveSkillsBackCompat(TestCase):
         self.assertEqual(s.response_mode["skill_id"], "skill.a")
 
 
+class TestLegacyUtteranceStatesMalformed(TestCase):
+    """A malformed legacy utterance_states is treated as omitted (§2)."""
+
+    def _deserialize(self, data):
+        with patch("ovos_bus_client.session.LOG.warning") as warn:
+            session = Session.deserialize(data)
+        named = [c for c in warn.call_args_list
+                 if "utterance_states" in c.args[0]]
+        return session, named
+
+    def test_malformed_values_are_treated_as_omitted(self):
+        for value, type_name in (("x", "str"), ([1, 2], "list"), (5, "int"),
+                                 (True, "bool"), ("", "str"), ([], "list"),
+                                 (0, "int"), (False, "bool"),
+                                 ({5: "response"}, None)):
+            with self.subTest(value=value):
+                data = {"session_id": "sid", "lang": "pt-PT",
+                        "active_skills": [["skill.a", 1.0]],
+                        "utterance_states": value}
+                session, named = self._deserialize(data)
+                self.assertIsNone(session.response_mode)
+                self.assertEqual(session.session_id, "sid")
+                self.assertEqual(session.lang, "pt-PT")
+                self.assertEqual(
+                    [h["skill_id"] for h in session.active_handlers],
+                    ["skill.a"])
+                self.assertEqual(len(named), 1)
+                if type_name:
+                    self.assertIn(f"expected an object, got {type_name}",
+                                  named[0].args[1].args[0])
+
+    def test_one_bad_key_drops_the_whole_field(self):
+        session, named = self._deserialize(
+            {"session_id": "sid",
+             "utterance_states": {"a": "response", 5: "response"}})
+        self.assertIsNone(session.response_mode)
+        self.assertEqual(len(named), 1)
+
+    def test_valid_response_state_is_kept(self):
+        before = time.time()
+        session, named = self._deserialize(
+            {"session_id": "sid", "utterance_states": {"a": "response"}})
+        self.assertEqual(session.response_mode["skill_id"], "a")
+        self.assertGreater(session.response_mode["expires_at"], before)
+        self.assertEqual(named, [])
+
+    def test_intent_state_and_empty_states_are_valid(self):
+        for value in ({"a": "intent"}, {}, None):
+            with self.subTest(value=value):
+                session, named = self._deserialize(
+                    {"session_id": "sid", "utterance_states": value})
+                self.assertIsNone(session.response_mode)
+                self.assertEqual(named, [])
+
+    def test_absent_field_logs_nothing(self):
+        session, named = self._deserialize({"session_id": "sid"})
+        self.assertIsNone(session.response_mode)
+        self.assertEqual(named, [])
+
+    def test_canonical_response_mode_wins_without_reading_legacy(self):
+        canonical = {"skill_id": "canon", "expires_at": time.time() + 60}
+        session, named = self._deserialize(
+            {"session_id": "sid", "response_mode": canonical,
+             "utterance_states": "x"})
+        self.assertEqual(session.response_mode["skill_id"], "canon")
+        self.assertEqual(named, [])
+
+    def _assert_no_open_window(self, session):
+        mode = session.response_mode
+        self.assertFalse(isinstance(mode, dict) and mode.get("skill_id") == "a"
+                         and isinstance(mode.get("expires_at"), (int, float))
+                         and not isinstance(mode.get("expires_at"), bool),
+                         mode)
+
+    def test_malformed_canonical_response_mode_hides_legacy_alias(self):
+        soon = time.time() + 60
+        for value in ({"skill_id": "a", "expires_at": "soon"},
+                      {"skill_id": "a", "expires_at": [1]},
+                      {"skill_id": "a", "expires_at": {"t": 1}},
+                      {"skill_id": "a", "expires_at": None},
+                      {"skill_id": 5, "expires_at": soon}, "x"):
+            with self.subTest(value=value):
+                session, named = self._deserialize(
+                    {"session_id": "s", "response_mode": value,
+                     "utterance_states": {"a": "response"}})
+                self._assert_no_open_window(session)
+                self.assertEqual(named, [])
+
+    def test_malformed_response_mode_round_trip_has_no_open_window(self):
+        s = Session("s")
+        s.response_mode = {"skill_id": "a", "expires_at": "soon"}
+        self._assert_no_open_window(Session.deserialize(s.serialize()))
+
+    def test_null_canonical_response_mode_reads_legacy_alias(self):
+        before = time.time()
+        session, named = self._deserialize(
+            {"session_id": "s", "response_mode": None,
+             "utterance_states": {"a": "response"}})
+        self.assertEqual(session.response_mode["skill_id"], "a")
+        self.assertGreater(session.response_mode["expires_at"], before)
+        self.assertEqual(named, [])
+
+    def test_valid_canonical_response_mode_keeps_its_expiry(self):
+        expires = time.time() + 60
+        session, named = self._deserialize(
+            {"session_id": "s",
+             "response_mode": {"skill_id": "canon", "expires_at": expires},
+             "utterance_states": {"a": "response"}})
+        self.assertEqual(session.response_mode,
+                         {"skill_id": "canon", "expires_at": expires})
+        self.assertEqual(named, [])
+
+
 class TestInheritedCanonicalScalarFields(TestCase):
     """persona_id (OVOS-PERSONA-1) and fallback_handlers (OVOS-FALLBACK-1 §4)
     are inherited canonical fields: the subclass forwards them to
@@ -453,3 +567,116 @@ class TestFullCanonicalRoundTrip(TestCase):
         self.assertEqual(back.active_skills, [["legacy.a", 1.0], ["legacy.b", 2.0]])
         self.assertEqual(back.utterance_states,
                          {"resp.skill": UtteranceState.RESPONSE.value})
+
+
+class TestLegacyActiveSkillsWithoutTime(TestCase):
+    """A legacy active_skills entry with no time gets the current time."""
+
+    LEGACY = ["a.skill", ["b.skill"], ["c.skill", 5.0]]
+
+    def _check(self, handlers):
+        now = time.time()
+        self.assertEqual([h["skill_id"] for h in handlers],
+                         ["a.skill", "b.skill", "c.skill"])
+        for handler in handlers[:2]:
+            self.assertIsInstance(handler["activated_at"], float)
+            self.assertLess(abs(now - handler["activated_at"]), 5)
+        self.assertEqual(handlers[2]["activated_at"], 5.0)
+
+    def test_constructor(self):
+        self._check(Session("x", active_skills=self.LEGACY).active_handlers)
+
+    def test_deserialize(self):
+        data = {"session_id": "x", "active_skills": self.LEGACY}
+        self._check(Session.deserialize(data).active_handlers)
+
+    def test_from_dict_keeps_legacy_key(self):
+        data = {"session_id": "x", "active_skills": self.LEGACY}
+        self._check(Session.from_dict(data).active_handlers)
+        self.assertEqual(
+            Session.from_dict({"active_skills": [["skill_a", 123.0]]}
+                              ).active_handlers,
+            [{"skill_id": "skill_a", "activated_at": 123.0}])
+
+    def test_setter(self):
+        session = Session("x")
+        session.active_skills = self.LEGACY
+        self._check(session.active_handlers)
+
+    def test_serialize_round_trip_has_no_null(self):
+        wire = Session("x", active_skills=self.LEGACY).serialize()
+        self.assertTrue(wire["active_handlers"])
+        for handler in wire["active_handlers"]:
+            self.assertIsNotNone(handler["activated_at"])
+        self._check(Session.deserialize(wire).active_handlers)
+
+
+class TestLegacyActiveSkillsNullTime(TestCase):
+    """`[skill_id, null]` is a legacy entry with no time."""
+
+    LEGACY = [["a", None]]
+
+    def _check(self, handlers):
+        self.assertEqual([h["skill_id"] for h in handlers], ["a"])
+        self.assertIsInstance(handlers[0]["activated_at"], float)
+        self.assertLess(abs(time.time() - handlers[0]["activated_at"]), 5)
+
+    def test_constructor(self):
+        self._check(Session("x", active_skills=self.LEGACY).active_handlers)
+
+    def test_setter(self):
+        session = Session("x")
+        session.active_skills = self.LEGACY
+        self._check(session.active_handlers)
+
+    def test_deserialize(self):
+        data = {"session_id": "x", "active_skills": self.LEGACY}
+        self._check(Session.deserialize(data).active_handlers)
+
+    def test_from_dict(self):
+        data = {"session_id": "x", "active_skills": self.LEGACY}
+        self._check(Session.from_dict(data).active_handlers)
+
+    def test_serialize_has_a_float_time(self):
+        wire = Session("x", active_skills=self.LEGACY).serialize()
+        self.assertEqual(len(wire["active_skills"]), 1)
+        skill_id, activated_at = wire["active_skills"][0]
+        self.assertEqual(skill_id, "a")
+        self.assertIsInstance(activated_at, float)
+
+
+class TestMalformedLegacyActiveSkills(TestCase):
+    """A malformed legacy active_skills list is treated as omitted (§2)."""
+
+    MALFORMED = [[[{"a": 1}, 5.0]], [[5, 1.0]],
+                 5, True, False, "abc", {"a": 1}]
+
+    def _check(self, load, legacy):
+        data = {"session_id": "s", "lang": "pt-PT", "active_skills": legacy}
+        with patch("ovos_bus_client.session.LOG.warning") as warning:
+            session = load(data)
+        self.assertEqual(session.session_id, "s")
+        self.assertEqual(session.lang, "pt-PT")
+        self.assertEqual(session.active_handlers, [])
+        named = [c for c in warning.call_args_list
+                 if "`active_skills` is malformed" in c.args[0]]
+        self.assertEqual(len(named), 1)
+
+    def test_deserialize(self):
+        for legacy in self.MALFORMED:
+            with self.subTest(legacy=legacy):
+                self._check(Session.deserialize, legacy)
+
+    def test_from_dict(self):
+        for legacy in self.MALFORMED:
+            with self.subTest(legacy=legacy):
+                self._check(Session.from_dict, legacy)
+
+    def test_good_legacy_list_with_malformed_canonical_handlers(self):
+        data = {"session_id": "s",
+                "active_skills": [["a", 5.0]],
+                "active_handlers": [{"skill_id": 5, "activated_at": 1.0}]}
+        session = Session.deserialize(data)
+        self.assertEqual(session.session_id, "s")
+        self.assertEqual(session.active_handlers,
+                         [{"skill_id": "a", "activated_at": 5.0}])

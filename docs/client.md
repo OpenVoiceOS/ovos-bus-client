@@ -68,6 +68,8 @@ bus.remove(event_name, handler)    # unregister
 bus.remove_all_listeners(event_name)
 ```
 
+These methods and `on_collect` are safe to call from any thread, and from inside a handler. One lock serialises them. Message dispatch does not take that lock, so a registration does not wait for a running handler.
+
 Handlers are plain callables that take a single `Message` argument
 (`client.py:300-356`). They run on the bus thread; long blocking work in a
 handler blocks the bus loop — spin up a worker thread for anything heavy.
@@ -137,10 +139,12 @@ details and the multi-handler `collect_responses` flow.
 | Call | Effect |
 |---|---|
 | `bus.close()` | Initiate disconnect; safe to call multiple times (`client.py:365`). |
-| Socket dropped by server | `on_close` clears `connected_event`. `run_forever` returns. |
+| Connection closed by the server | `on_close` clears `connected_event`, emits `close` and schedules a reconnect (see below). |
 | `on_error` | Clears `connected_event`, closes the client and schedules a reconnect (see below). |
 
-`MessageBusClient` auto-reconnects on any socket error (`on_error`). The
+`MessageBusClient` auto-reconnects on any socket error (`on_error`) and when
+the server closes the connection with a close frame (`on_close`). Only
+`bus.close()` stops it. The
 reconnect itself runs in `run_forever()`'s loop, on the receive thread, once
 the failed websocket has unwound: the loop waits out the backoff, emits
 `reconnecting`, then calls `create_client()` and runs the new websocket at
@@ -152,7 +156,7 @@ in lockstep, and resets after a successful reconnect. All three are class
 attributes, so an embedder can tune them for its deployment (`MessageBusClient.RECONNECT_MAX_S = 15`).
 `close()` interrupts the wait. You do not need to wrap construction in your
 own retry loop for this. See the manual's
-[Bus Service: reconnect behavior](https://tigregotico.github.io/ovos-technical-manual/bus-service/#bus-restart-reconnect-behavior)
+[Bus Service: reconnect behavior](https://openvoiceos.github.io/beta-technical-manual/bus-service/#bus-restart-reconnect-behavior)
 for the full backoff details, including what happens to in-flight calls and
 messages sent during an outage.
 
@@ -173,6 +177,12 @@ A specialised `MessageBusClient` that talks to the **GUI** bus rather than the
 core bus. It deals in `GUIMessage` objects rather than `Message`, and the
 default port is different (typically 18181). Used by `GUIInterface` —
 applications generally do not instantiate it directly.
+
+A frame that is not a JSON object with a `type` key is discarded with a
+warning, and the connection stays open. `GUIMessage.deserialize` raises
+`MalformedMessage` for such a frame. A frame that the deprecated transport
+encryption refuses (see the next section) is not covered: its error comes
+before the parse.
 
 ## Deprecated transport-edge encryption
 

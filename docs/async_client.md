@@ -133,6 +133,7 @@ bus.remove_all_listeners("my.event")
 ```
 
 Handlers may be plain functions or `async` coroutines — `AsyncIOEventEmitter` from `pyee` handles both.
+An exception that a handler raises goes to the `error` event of the emitter. A built-in listener logs it with its traceback, and the receive loop serves the next handler and the next frame. A listener that `bus.on("error", handler)` adds gets the exception too. `bus.remove_all_listeners("error")` removes the built-in listener. An `error` listener that raises is logged one time. It does not stop the other listeners or the receive loop.
 
 ---
 
@@ -266,6 +267,8 @@ msg = await waiter.wait(timeout=5.0)
 **`ovos_bus_client.client.async_client.AsyncMessageCollector`**
 
 Encapsulates the collect-responses logic. Usually accessed via `bus.collect_responses`.
+
+It listens for `.handling` and `.response` on the request topic and, for a migrated topic, on the other spelling of it. A handler on either spelling is collected, and one handler that answers on both spellings counts once.
 
 ```python
 from ovos_bus_client.client.async_client import AsyncMessageCollector

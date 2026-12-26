@@ -42,12 +42,8 @@ def get_message_lang(message=None):
     for where, candidate in (("data", message.data.get("lang")),
                              ("context", message.context.get("lang"))):
         if candidate and not isinstance(candidate, str):
-            # OVOS-PIPELINE-1 §9.1 declares `lang` a string. A value of any
-            # other type is not a language tag, so it is treated as if it were
-            # absent: the next source answers (context, then session, then
-            # the default), exactly as an absent `lang` already does. It is
-            # not coerced with str(): a sender that put an int on the wire
-            # did not mean a tag.
+            # OVOS-PIPELINE-1 §9.1 declares `lang` a string. A value of
+            # another type is treated as absent, never coerced with str().
             LOG.warning(f"ignoring non-string {where} 'lang' on "
                         f"'{message.msg_type}': {type(candidate).__name__}")
             continue

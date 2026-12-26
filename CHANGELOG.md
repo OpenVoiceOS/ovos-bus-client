@@ -1,5 +1,257 @@
 # Changelog
 
+## [2.12.7a3](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.7a3) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.7a1...2.12.7a3)
+
+**Merged pull requests:**
+
+- test: an earlier search of a skill ends a later OCPQuery [\#496](https://github.com/OpenVoiceOS/ovos-bus-client/pull/496) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.12.7a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.7a1) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.6a1...2.12.7a1)
+
+**Merged pull requests:**
+
+- fix: parallel OCP searches on one bus no longer disturb each other [\#490](https://github.com/OpenVoiceOS/ovos-bus-client/pull/490) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.12.6a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.6a1) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.5a1...2.12.6a1)
+
+**Merged pull requests:**
+
+- fix: a repeated scheduler fire no longer runs a recurring handler again [\#482](https://github.com/OpenVoiceOS/ovos-bus-client/pull/482) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.12.5a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.5a1) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.4a1...2.12.5a1)
+
+**Merged pull requests:**
+
+- fix: the scheduler data cap no longer applies to the request context [\#478](https://github.com/OpenVoiceOS/ovos-bus-client/pull/478) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.12.4a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.4a1) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.3a1...2.12.4a1)
+
+**Merged pull requests:**
+
+- fix: GUIInterface.release\(\) closes the screen of the handled session [\#480](https://github.com/OpenVoiceOS/ovos-bus-client/pull/480) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.12.3a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.3a1) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.2a2...2.12.3a1)
+
+## [2.12.2a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.2a2) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.2a1...2.12.2a2)
+
+**Merged pull requests:**
+
+- fix: the scheduler data cap counts UTF-8 bytes, not ASCII escapes [\#477](https://github.com/OpenVoiceOS/ovos-bus-client/pull/477) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- test: strict xfail for the session graft against SESSION-1 \(\#437\) [\#473](https://github.com/OpenVoiceOS/ovos-bus-client/pull/473) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.12.2a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.2a1) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.1a1...2.12.2a1)
+
+**Merged pull requests:**
+
+- fix: AsyncMessageCollector collects an answer on the other spelling of a migrated topic [\#465](https://github.com/OpenVoiceOS/ovos-bus-client/pull/465) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.12.1a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.1a1) (2026-12-08)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.0a1...2.12.1a1)
+
+**Merged pull requests:**
+
+- fix: a client puts its session on each Message that it emits [\#471](https://github.com/OpenVoiceOS/ovos-bus-client/pull/471) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.12.0a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.0a1) (2026-12-08)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.50a1...2.12.0a1)
+
+## [2.11.50a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.50a1) (2026-12-08)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.49a1...2.11.50a1)
+
+**Merged pull requests:**
+
+- feat: OCPInterface.play takes the full result set as disambiguation [\#464](https://github.com/OpenVoiceOS/ovos-bus-client/pull/464) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- fix: a GUI frame that is not a JSON object is discarded, the connection stays [\#462](https://github.com/OpenVoiceOS/ovos-bus-client/pull/462) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.49a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.49a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.48a1...2.11.49a1)
+
+**Merged pull requests:**
+
+- fix: an error listener that raises does not recurse or end the receive loop [\#461](https://github.com/OpenVoiceOS/ovos-bus-client/pull/461) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.48a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.48a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.47a1...2.11.48a1)
+
+**Merged pull requests:**
+
+- fix: a default-session client puts no session on the wire [\#459](https://github.com/OpenVoiceOS/ovos-bus-client/pull/459) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.47a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.47a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.46a1...2.11.47a1)
+
+**Merged pull requests:**
+
+- fix: Session.deserialize gives the default id for a carrier with no session\_id [\#458](https://github.com/OpenVoiceOS/ovos-bus-client/pull/458) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.46a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.46a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.45a1...2.11.46a1)
+
+**Merged pull requests:**
+
+- fix: log a handler exception instead of ending the AsyncMessageBusClient receive loop [\#454](https://github.com/OpenVoiceOS/ovos-bus-client/pull/454) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.45a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.45a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.44a1...2.11.45a1)
+
+**Merged pull requests:**
+
+- fix: drop a malformed frame in AsyncMessageBusClient instead of ending the receive loop [\#449](https://github.com/OpenVoiceOS/ovos-bus-client/pull/449) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.44a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.44a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.43a1...2.11.44a1)
+
+**Merged pull requests:**
+
+- fix: Session.serialize keeps the unknown keys of its carrier [\#447](https://github.com/OpenVoiceOS/ovos-bus-client/pull/447) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.43a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.43a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.42a1...2.11.43a1)
+
+**Merged pull requests:**
+
+- fix: a collector on a migrated topic runs one time and its response reaches the requester [\#444](https://github.com/OpenVoiceOS/ovos-bus-client/pull/444) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.42a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.42a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.41a1...2.11.42a1)
+
+**Merged pull requests:**
+
+- fix: treat a malformed legacy utterance\_states as omitted [\#442](https://github.com/OpenVoiceOS/ovos-bus-client/pull/442) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.41a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.41a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.40a1...2.11.41a1)
+
+**Merged pull requests:**
+
+- fix: a legacy active\_skills entry with no time gets the current time, not None [\#439](https://github.com/OpenVoiceOS/ovos-bus-client/pull/439) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.40a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.40a1) (2026-12-07)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.39a1...2.11.40a1)
+
+**Merged pull requests:**
+
+- fix: no upper bound on our own packages [\#435](https://github.com/OpenVoiceOS/ovos-bus-client/pull/435) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.39a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.39a1) (2026-12-06)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.38a1...2.11.39a1)
+
+**Merged pull requests:**
+
+- fix: a repeat on\_collect replaces the collector of that topic and handler [\#433](https://github.com/OpenVoiceOS/ovos-bus-client/pull/433) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.38a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.38a1) (2026-12-06)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.37a1...2.11.38a1)
+
+**Merged pull requests:**
+
+- fix: one lock for the handler registries of MessageBusClient [\#431](https://github.com/OpenVoiceOS/ovos-bus-client/pull/431) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.37a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.37a1) (2026-12-06)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.36a1...2.11.37a1)
+
+**Merged pull requests:**
+
+- fix: remove does not raise when a second thread dropped the registration [\#428](https://github.com/OpenVoiceOS/ovos-bus-client/pull/428) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.36a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.36a1) (2026-12-06)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.35a1...2.11.36a1)
+
+**Merged pull requests:**
+
+- fix: remove does not raise when the collector slot is already gone [\#425](https://github.com/OpenVoiceOS/ovos-bus-client/pull/425) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.35a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.35a1) (2026-12-06)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.34a1...2.11.35a1)
+
+**Merged pull requests:**
+
+- fix: on\_collect keeps one collector for each topic and handler [\#420](https://github.com/OpenVoiceOS/ovos-bus-client/pull/420) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.34a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.34a1) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.33a1...2.11.34a1)
+
+**Merged pull requests:**
+
+- fix: remove a plain-topic listener when the handler is also on a migrated topic [\#417](https://github.com/OpenVoiceOS/ovos-bus-client/pull/417) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.33a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.33a1) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.32a1...2.11.33a1)
+
+**Merged pull requests:**
+
+- fix: response timeout key, GUI emit bound, serialized writes \(\#413, \#304, \#262\) [\#414](https://github.com/OpenVoiceOS/ovos-bus-client/pull/414) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.32a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.32a1) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.31a1...2.11.32a1)
+
+**Merged pull requests:**
+
+- fix: reset\_default\_session drops unknown keys; legacy scheduled events keep intent handlers [\#411](https://github.com/OpenVoiceOS/ovos-bus-client/pull/411) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.31a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.31a1) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.30a2...2.11.31a1)
+
+**Merged pull requests:**
+
+- fix: ssl config, collector iteration, context removal, \_\_all\_\_ and a flaky test [\#408](https://github.com/OpenVoiceOS/ovos-bus-client/pull/408) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.30a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.30a2) (2026-12-05)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.30a1...2.11.30a2)
+
+**Merged pull requests:**
+
+- refactor: shorter docstrings and simpler code [\#401](https://github.com/OpenVoiceOS/ovos-bus-client/pull/401) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.11.30a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.30a1) (2026-12-04)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.29a1...2.11.30a1)
+
+**Merged pull requests:**
+
+- fix: reconnect after the server closes the connection with a close frame [\#398](https://github.com/OpenVoiceOS/ovos-bus-client/pull/398) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- feat\(gui\): GUI Messages carry the originating context with skill\_id, and persist [\#397](https://github.com/OpenVoiceOS/ovos-bus-client/pull/397) ([mikejgray](https://github.com/mikejgray))
+- fix: tolerate a malformed intent context in Session.deserialize [\#372](https://github.com/OpenVoiceOS/ovos-bus-client/pull/372) ([goldyfruit](https://github.com/goldyfruit))
+
 ## [2.11.29a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.29a1) (2026-10-21)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.28a1...2.11.29a1)
@@ -75,10 +327,6 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.19a1...2.11.20a1)
 
-**Merged pull requests:**
-
-- fix: a non-string lang on the wire no longer raises in get\_message\_lang [\#360](https://github.com/OpenVoiceOS/ovos-bus-client/pull/360) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [2.11.19a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.19a1) (2026-09-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.18a1...2.11.19a1)
@@ -123,18 +371,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.15a1...2.11.15a2)
 
-**Merged pull requests:**
-
-- fix: reconnect from run\_forever\(\)'s loop instead of recursing from on\_error\(\) [\#357](https://github.com/OpenVoiceOS/ovos-bus-client/pull/357) ([goldyfruit](https://github.com/goldyfruit))
-- build: allow pyee 13.x, keep the ceiling below 14 [\#354](https://github.com/OpenVoiceOS/ovos-bus-client/pull/354) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.15a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.15a1) (2026-09-08)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.14a2...2.11.15a1)
-
-**Merged pull requests:**
-
-- fix: bound emit\(\) wait so a dead connection cannot block forever [\#355](https://github.com/OpenVoiceOS/ovos-bus-client/pull/355) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.14a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.14a2) (2026-09-07)
 
@@ -144,17 +383,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.13a5...2.11.14a1)
 
-**Merged pull requests:**
-
-- fix: scheduler identifies the owning component by context skill\_id \(OVOS-SCHEDULER-1\) [\#351](https://github.com/OpenVoiceOS/ovos-bus-client/pull/351) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.13a5](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.13a5) (2026-09-06)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.13a4...2.11.13a5)
-
-**Merged pull requests:**
-
-- docs: async sender quirk names the reconnect backoff as the overflow path [\#349](https://github.com/OpenVoiceOS/ovos-bus-client/pull/349) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.13a4](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.13a4) (2026-09-06)
 
@@ -164,181 +395,97 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.13a2...2.11.13a3)
 
-**Merged pull requests:**
-
-- docs: session-sync constant and the spec-tools pairing in prerelease quirks [\#346](https://github.com/OpenVoiceOS/ovos-bus-client/pull/346) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.13a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.13a2) (2026-09-06)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.13a1...2.11.13a2)
-
-**Merged pull requests:**
-
-- test: pin data-carrier precedence and held-session merge in session sync shim [\#344](https://github.com/OpenVoiceOS/ovos-bus-client/pull/344) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.13a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.13a1) (2026-09-05)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.12a1...2.11.13a1)
 
-**Merged pull requests:**
-
-- fix: honour the SESSION-2 §2.7 data carrier in the ovos.session.sync shim [\#342](https://github.com/OpenVoiceOS/ovos-bus-client/pull/342) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.12a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.12a1) (2026-09-05)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.11a1...2.11.12a1)
-
-**Merged pull requests:**
-
-- fix: async client survives a malformed session carrier [\#338](https://github.com/OpenVoiceOS/ovos-bus-client/pull/338) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.11a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.11a1) (2026-09-05)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.10a1...2.11.11a1)
 
-**Merged pull requests:**
-
-- fix: restore pre-spec EventScheduler surface, dual-emit topics, nested location and async-client compat twins [\#335](https://github.com/OpenVoiceOS/ovos-bus-client/pull/335) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.10a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.10a1) (2026-09-05)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.9a1...2.11.10a1)
-
-**Merged pull requests:**
-
-- fix: own the pre-spec session shims bus-client grafts onto spec-tools [\#336](https://github.com/OpenVoiceOS/ovos-bus-client/pull/336) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.9a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.9a1) (2026-09-05)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.8a1...2.11.9a1)
 
-**Merged pull requests:**
-
-- fix: retire ovos.session.update\_default / ovos.session.sync push topics [\#333](https://github.com/OpenVoiceOS/ovos-bus-client/pull/333) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.8a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.8a1) (2026-09-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.7a1...2.11.8a1)
-
-**Merged pull requests:**
-
-- fix: location\_preferences setter, session/message readability cleanup [\#331](https://github.com/OpenVoiceOS/ovos-bus-client/pull/331) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.7a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.7a1) (2026-09-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.6a1...2.11.7a1)
 
-**Merged pull requests:**
-
-- fix: take session.location from the ovos-spec-tools field registry [\#327](https://github.com/OpenVoiceOS/ovos-bus-client/pull/327) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.6a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.6a1) (2026-09-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.5a1...2.11.6a1)
-
-**Merged pull requests:**
-
-- fix: never push the default session on connect \(OVOS-SESSION-2 §2.7\) [\#328](https://github.com/OpenVoiceOS/ovos-bus-client/pull/328) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.5a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.5a1) (2026-09-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.4a1...2.11.5a1)
 
-**Merged pull requests:**
-
-- fix: stop folding the default session on every observed bus message [\#317](https://github.com/OpenVoiceOS/ovos-bus-client/pull/317) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.4a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.4a1) (2026-09-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.3a1...2.11.4a1)
-
-**Merged pull requests:**
-
-- fix: use spec-tools session resolver and stamp bound sessions on Collection/GUI derivations [\#324](https://github.com/OpenVoiceOS/ovos-bus-client/pull/324) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.3a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.3a1) (2026-09-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.2a2...2.11.3a1)
 
-**Merged pull requests:**
-
-- fix: carry session.location as {lat, lon, tz} per OVOS-SESSION-1 §3.5 [\#320](https://github.com/OpenVoiceOS/ovos-bus-client/pull/320) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.2a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.2a2) (2026-09-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.2a1...2.11.2a2)
-
-**Merged pull requests:**
-
-- test: stop pinning repeated SessionManager.get identity [\#321](https://github.com/OpenVoiceOS/ovos-bus-client/pull/321) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.2a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.2a1) (2026-09-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.1a1...2.11.2a1)
 
-**Merged pull requests:**
-
-- fix: resolve session\_id per SESSION-1 without reaching into ovos-spec-tools internals [\#318](https://github.com/OpenVoiceOS/ovos-bus-client/pull/318) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.11.1a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.1a1) (2026-09-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.0a1...2.11.1a1)
-
-**Merged pull requests:**
-
-- fix: reach the session registry through its public API, not \_store [\#313](https://github.com/OpenVoiceOS/ovos-bus-client/pull/313) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.11.0a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.0a1) (2026-09-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.10.1a1...2.11.0a1)
 
-**Merged pull requests:**
-
-- feat: scheduled events service and client \(SCHEDULER-1\) [\#311](https://github.com/OpenVoiceOS/ovos-bus-client/pull/311) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.10.1a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.10.1a1) (2026-09-01)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.10.0a2...2.10.1a1)
-
-**Merged pull requests:**
-
-- fix: shut down the event emitter and join the dispatch thread on close [\#308](https://github.com/OpenVoiceOS/ovos-bus-client/pull/308) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.10.0a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.10.0a2) (2026-09-01)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.10.0a1...2.10.0a2)
 
-**Merged pull requests:**
-
-- revert: scheduled events service \(held for owner review\) [\#307](https://github.com/OpenVoiceOS/ovos-bus-client/pull/307) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.10.0a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.10.0a1) (2026-09-01)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.9.1a1...2.10.0a1)
-
-**Merged pull requests:**
-
-- feat: scheduled events service implementing SCHEDULER-1 [\#305](https://github.com/OpenVoiceOS/ovos-bus-client/pull/305) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.9.1a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.9.1a1) (2026-09-01)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.9.0a1...2.9.1a1)
 
-**Merged pull requests:**
-
-- fix: allow ovos-config 3.x [\#302](https://github.com/OpenVoiceOS/ovos-bus-client/pull/302) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.9.0a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.9.0a1) (2026-08-31)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a2...2.9.0a1)
-
-## [2.8.6a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a2) (2026-08-31)
-
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.7a1...2.8.6a2)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.7a1...2.9.0a1)
 
 ## [2.8.7a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.7a1) (2026-08-31)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a1...2.8.7a1)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a2...2.8.7a1)
+
+## [2.8.6a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a2) (2026-08-31)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.6a1...2.8.6a2)
 
 ## [2.8.6a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.6a1) (2026-08-31)
 
@@ -348,34 +495,17 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.5a1...2.8.5a2)
 
-**Merged pull requests:**
-
-- docs: add AGENTS.md with the conventions for coding agents [\#296](https://github.com/OpenVoiceOS/ovos-bus-client/pull/296) ([JarbasAl](https://github.com/JarbasAl))
-- fix: make close\(\) stop a client that is reconnecting [\#295](https://github.com/OpenVoiceOS/ovos-bus-client/pull/295) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.8.5a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.5a1) (2026-08-31)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.4a2...2.8.5a1)
-
-**Merged pull requests:**
-
-- fix: avoid calling deprecated get\_default\_lang\(\) at session import time [\#293](https://github.com/OpenVoiceOS/ovos-bus-client/pull/293) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.8.4a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.4a2) (2026-08-14)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.4a1...2.8.4a2)
 
-**Merged pull requests:**
-
-- docs: prerelease-quirks changelog [\#290](https://github.com/OpenVoiceOS/ovos-bus-client/pull/290) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [2.8.4a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.4a1) (2026-08-14)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.8.3a1...2.8.4a1)
-
-**Merged pull requests:**
-
-- fix: gate the namespace wire twin behind an escape-hatch flag [\#288](https://github.com/OpenVoiceOS/ovos-bus-client/pull/288) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [2.8.3a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.8.3a1) (2026-08-14)
 
