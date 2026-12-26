@@ -24,7 +24,7 @@ A received message goes to the handlers of its topic. It also goes, inside the p
 
 A marked copy is not delivered a second time. The client trusts the mark only when it saw the matching message in the last 5 seconds. So a reply that inherits the context of a copy is still delivered.
 
-A handler that subscribes to both names of a pair runs one time. The stop pair is the exception. A handler on `<skill_id>:stop` and `<skill_id>.stop` runs two times for one `<skill_id>:stop` message.
+A handler that subscribes to both names of a pair runs one time. There are two exceptions. When the conversion changes the data, as for `detach_intent` and `ovos.intent.deregister`, the handler runs two times, one time with each shape. The stop pair is the other exception. A handler on `<skill_id>:stop` and `<skill_id>.stop` runs two times for one `<skill_id>:stop` message.
 
 ## Intent topics
 

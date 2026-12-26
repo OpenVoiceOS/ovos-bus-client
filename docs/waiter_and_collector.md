@@ -55,7 +55,7 @@ def on_question(message):
 bus.on_collect("my.skill.question", on_question, timeout=2)
 ```
 
-`on_collect` sends the `.handling` message for you, with your `timeout`. The handler receives a [CollectionMessage](messages.md#collectionmessage). It emits `success` or `failure` itself. A second `on_collect` for the same topic and handler replaces the first one. A handler that you register on both [names](namespace-migration.md) of a topic answers one time. The [stop pair](namespace-migration.md#receive-side) is an exception.
+`on_collect` sends the `.handling` message for you, with your `timeout`. The handler receives a [CollectionMessage](messages.md#collectionmessage). It emits `success` or `failure` itself. A second `on_collect` for the same topic and handler replaces the first one. A handler that you register on both [names](namespace-migration.md) of a topic answers one time. The [stop pair and the pairs whose data is converted](namespace-migration.md#receive-side) are exceptions.
 
 ## Ask a question
 

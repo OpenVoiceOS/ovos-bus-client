@@ -69,7 +69,7 @@ These local events also exist. They are not bus messages:
 | `reconnecting` | The wait after a lost or failed connection is over, and a new attempt starts. The first attempt does not send this event |
 | `error` | A connection error that is not a plain network failure, or an exception from a handler |
 
-A handler that you register on both the old and the `ovos.*` name of a topic runs one time for each message. The [stop pair](namespace-migration.md#receive-side) is an exception.
+A handler that you register on both the old and the `ovos.*` name of a topic runs one time for each message. The [stop pair and the pairs whose data is converted](namespace-migration.md#receive-side) are exceptions.
 
 ## Waiting for replies
 
