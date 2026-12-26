@@ -21,7 +21,7 @@ MessageBusClient(host=None, port=None, route=None, ssl=None,
 |---|---|
 | `host`, `port`, `route`, `ssl` | The server address. A value that you do not pass comes from the configuration |
 | `emitter` | The `pyee` emitter that calls the handlers. The default runs each handler in a thread pool |
-| `cache` | `True` reuses the configuration that the first client with `cache=True` loaded |
+| `cache` | `True` reuses the server address of the first client with `cache=True`. The `host`, `port`, `route` and `ssl` arguments of a later client with `cache=True` then have no effect |
 | `session` | The [session](session.md) of this client. The default is the default session |
 
 ## Connection

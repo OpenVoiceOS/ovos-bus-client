@@ -34,7 +34,7 @@ Put it in your `mycroft.conf`, for example `~/.config/mycroft/mycroft.conf`.
 | `route` | `/core` | Path of the WebSocket URL |
 | `ssl` | `False` | `true` uses `wss://` |
 
-An argument of the constructor wins over the configuration. The configuration wins over the default. `load_message_bus_config(**overrides)` returns the four values. It raises `KeyError` when the configuration has no `websocket` section.
+An argument of the constructor wins over the configuration. The configuration wins over the default. A client with `cache=True` can ignore its address arguments ([The client](client.md#construction)). `load_message_bus_config(**overrides)` returns the four values. It raises `KeyError` when the configuration has no `websocket` section.
 
 Keep `host` on `127.0.0.1`. The bus has no authentication. For remote access, use [HiveMind](https://github.com/JarbasHiveMind).
 
@@ -53,7 +53,7 @@ Keep `host` on `127.0.0.1`. The bus has no authentication. For remote access, us
 
 ## Read another file
 
-`client_from_config(subconf="core", file_path="/etc/mycroft/bus.conf")` reads a JSON file. Each top-level key holds the arguments of `MessageBusClient`. It does not read the OVOS configuration.
+`client_from_config(subconf="core", file_path="/etc/mycroft/bus.conf")` reads a JSON file. Each top-level key holds the arguments of `MessageBusClient`. An address argument (`host`, `port`, `route` or `ssl`) that the file does not give comes from the `websocket` section of the OVOS configuration.
 
 ```json
 {
