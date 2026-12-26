@@ -1,22 +1,18 @@
 # Configuration
 
-`ovos-bus-client` reads its connection settings from the standard OVOS
-configuration via `ovos-config`. You rarely set anything explicitly.
+<!-- agent-hint
+covers: the websocket and gui sections, client_from_config, environment flags, async sender, deprecated encryption keys
+source: ovos_bus_client/conf.py, ovos_bus_client/client/client.py, ovos_bus_client/session.py
+generated: no
+verify: python3 docs/check_examples.py
+see: client.md, namespace-migration.md
+-->
 
-## Security: do not change `host` away from localhost
+This page lists the keys of the connection with their defaults. It also links the pages that describe the other keys.
 
-The default `host` is `127.0.0.1` on purpose. The bus has no auth, no
-authorisation, and no scopes; any client that can open the socket can issue
-any natural-language command or take over any subsystem. Bind to localhost
-only, and treat the bus as private to the device.
+## Server address
 
-For remote access, run [HiveMind](https://github.com/JarbasHiveMind) in front
-of the bus — it terminates external connections, authenticates by `api_key`,
-and enforces ACLs / policies before any message reaches the bus.
-
-See [Core concepts → The bus is OVOS's nervous system](concepts.md#the-bus-is-ovoss-nervous-system--and-it-is-private).
-
-## Default config block
+The client reads the `websocket` section of the OVOS configuration (`ovos-config`):
 
 ```json
 {
@@ -29,136 +25,91 @@ See [Core concepts → The bus is OVOS's nervous system](concepts.md#the-bus-is-
 }
 ```
 
-Save it under `~/.config/mycroft/mycroft.conf` (or any of the standard
-`ovos-config` search paths) to override the built-in defaults.
+Put it in your `mycroft.conf`, for example `~/.config/mycroft/mycroft.conf`.
 
-## How it is loaded
+| Key | Default | Effect |
+|---|---|---|
+| `host` | `127.0.0.1` | Server host |
+| `port` | `8181` | Server port |
+| `route` | `/core` | Path of the WebSocket URL |
+| `ssl` | `False` | `true` uses `wss://` |
 
-`load_message_bus_config(**overrides)` — `ovos_bus_client/conf.py:18` —
-returns a `MessageBusConfig` namedtuple `(host, port, route, ssl)`.
+An argument of the constructor wins over the configuration. The configuration wins over the default. A client with `cache=True` can ignore its address arguments ([The client](client.md#construction)). `load_message_bus_config(**overrides)` returns the four values. It raises `KeyError` when the configuration has no `websocket` section.
 
-Resolution order, highest priority first:
+Keep `host` on `127.0.0.1`. The bus has no authentication. For remote access, use [HiveMind](https://github.com/JarbasHiveMind).
 
-1. Keyword arguments passed to `load_message_bus_config`.
-2. The `websocket` section of the loaded `ovos-config` configuration.
-3. Hardcoded defaults (`127.0.0.1`, `8181`, `/core`, `False`).
+`MessageBusClient.build_url(host, port, route, ssl)` returns the URL. `ssl` uses the certificates that the system trusts. The client has no argument for other TLS options.
 
-`MessageBusClient.__init__` calls this with whatever was passed to its own
-constructor, so `MessageBusClient(host="some.host")` does the right thing
-without you ever touching `conf.py`.
+## GUI socket
 
-## GUI bus config
+`GUIWebsocketClient` reads the `gui` section, with `load_gui_message_bus_config`. It does not read the `gui_websocket` section.
 
-The GUI bus uses a separate block read by `load_gui_message_bus_config`
-(`conf.py:52`). Same shape, different defaults — see the source if you need
-the exact values.
+| Key | Default | Effect |
+|---|---|---|
+| `host` | `127.0.0.1` | Server host |
+| `port` | `18181` | Server port |
+| `route` | `/` | Path of the WebSocket URL |
+| `ssl` | `False` | `true` uses `wss://` |
 
-## `client_from_config(subconf="websocket", **overrides)`
+## Read another file
 
-`ovos_bus_client/conf.py` also exposes `client_from_config` — a helper that
-loads config and constructs a `MessageBusClient` in one step. Use it when you
-want a non-default subconfiguration block, e.g. a secondary bus on a
-different port.
+`client_from_config(subconf="core", file_path="/etc/mycroft/bus.conf")` reads a JSON file. Each top-level key holds the arguments of `MessageBusClient`. An address argument (`host`, `port`, `route` or `ssl`) that the file does not give comes from the `websocket` section of the OVOS configuration.
+
+```json
+{
+  "core": {"route": "/core", "port": 8181}
+}
+```
 
 ```python
 from ovos_bus_client import client_from_config
 
-bus = client_from_config()                       # standard "websocket" block
-gui = client_from_config("gui_websocket")        # custom block
+bus = client_from_config()
 ```
 
-## Connection knobs
+## Bus flags
 
-| Argument | Default | Effect |
-|---|---|---|
-| `host`   | `127.0.0.1` | WebSocket host. |
-| `port`   | `8181`      | WebSocket port. |
-| `route`  | `/core`     | HTTP path component of the WebSocket URL. |
-| `ssl`    | `False`     | If `True`, use `wss://` rather than `ws://`. |
+Each flag has an environment variable and a key in the `websocket` section. The variable wins. The values `1`, `true`, `yes` and `on` mean true.
 
-The full URL is built by `MessageBusClient.build_url(host, port, route, ssl)`
-(`ovos_bus_client/client/client.py:67`) — call it directly if you need the
-URL string for logging or non-WebSocket tooling.
+| Key | Environment variable | Default | Effect |
+|---|---|---|---|
+| `modernize` | `OVOS_BUS_MODERNIZE` | `True` | Old topic names also reach the `ovos.*` names |
+| `emit_legacy` | `OVOS_BUS_EMIT_LEGACY` | `True` | `ovos.*` topics also reach the old names |
+| `wire_legacy_twins` | `OVOS_BUS_WIRE_LEGACY_TWINS` | `True` | `emit` of an `ovos.*` topic that has an old name, or of `<skill_id>:stop`, also sends a frame with the old name |
+| `async_sender` | `OVOS_BUS_ASYNC_SENDER` | `False` | A queue and one thread write to the socket |
 
-## Response-mode time limit
+[Topic names](namespace-migration.md) explains the first three flags.
 
-`skills.converse.response_timeout` is the number of seconds that the response
-window of a skill stays open. `Session.enable_response_mode()` sets the window
-to end this many seconds from now. After that time, the next utterance is
-matched normally. The default is `300`. The
-key is in the same `skills.converse` block as `timeout`.
+## Async sender
 
-## TLS / wss
+By default `emit` writes to the socket on the calling thread. With `async_sender`, `emit` puts the frame in a queue and one daemon thread writes it. Frames from one thread keep their order.
 
-Set `"ssl": true` in `mycroft.conf` (or pass `ssl=True`). The underlying
-`websocket-client` library handles certificate validation against the system
-trust store. If you are running a self-signed server, you will need to either
-trust the cert at the OS level or fork the client — the `MessageBusClient`
-itself does not expose an `sslopt` argument.
+- The queue holds up to 5000 frames. When it is full, `emit` drops the frame, counts it and logs an error at most once a second.
+- `wait_for_response` waits for the queue to empty before it starts its timeout.
+- `flush(timeout=5.0)` waits for the queued frames and returns `False` on a timeout.
+- `close` waits up to 5 seconds for the queue. Then it closes the socket, and frames that remain are lost.
+- A message and its frame with the old name are two entries. When the queue is full, one can be dropped and the other sent.
 
-## When config is wrong
+The async client has no queue.
 
-If `mycroft.conf` exists but has no `websocket` section,
-`load_message_bus_config` raises `KeyError` (`conf.py:33`). To tolerate
-missing config, either:
+## Response mode
 
-- Catch the exception and fall back to defaults yourself, or
-- Construct `MessageBusClient(host="127.0.0.1", port=8181, route="/core",
-  ssl=False)` explicitly so the loader is never consulted.
+`skills.converse.response_timeout` is the number of seconds that the response window of a skill stays open. `Session.enable_response_mode()` uses it. The default is `300`. See [Sessions](session.md#response-mode).
 
-## Deprecated: `websocket.secret_key` and `websocket.allow_unencrypted`
+## Other keys
 
-These two keys activate a legacy AES-GCM envelope encryption scheme applied at
-the WebSocket transport edge. The scheme is **deprecated** — a
-`DeprecationWarning` fires every time encryption or decryption engages, and the
-wrapper will be removed in a future major release.
+| Key | Where it applies |
+|---|---|
+| `lang`, `site_id`, `location`, `system_unit`, `time_format`, `date_format`, `session.ttl`, `intents.pipeline`, `intents.blacklisted_intents`, `intents.blacklisted_pipelines`, `skills.blacklisted_skills` | [Session defaults](session.md#defaults) |
+| `context.timeout` (`2` minutes), `context.greedy` (`False`), `context.keywords` (`[]`), `context.max_frames` (`3`) | The deprecated `Session.context` view and `IntentContextManager` |
+| `scheduler.admins` | [Scheduled events](scheduler.md#bus-topics) |
+| `gui.disable_gui` | [GUI interface](apis.md#guiinterface) |
 
-| Key | Type | Behaviour |
-|---|---|---|
-| `websocket.secret_key` | `str` | AES-GCM key. An empty string and an absent key are both treated as falsy — encryption is disabled in either case. |
-| `websocket.allow_unencrypted` | `bool` | When a key is set, controls whether plaintext inbound frames are accepted (`True`) or rejected with `RuntimeError` (`False`). Defaults to `False` when a key is configured, `True` when no key is configured. |
+## Deprecated encryption keys
 
-To opt out, remove `secret_key` from the `websocket` block (or set it to an
-empty string). For remote-access security, use
-[HiveMind](https://github.com/JarbasHiveMind), which provides proper
-authentication and encryption at a higher layer.
+`websocket.secret_key` turns on an AES-GCM envelope for each frame. It is deprecated: the client raises a `DeprecationWarning` when it uses the key. `websocket.allow_unencrypted` controls plaintext frames that arrive when a key is set. Its default is `False` with a key and `True` without one. With `False`, a plaintext frame raises `RuntimeError`, and the client reconnects.
 
-See [The client → Deprecated transport-edge encryption](client.md#deprecated-transport-edge-encryption)
-for implementation details.
+Only `MessageBusClient` and `GUIWebsocketClient` use these keys. To stop the encryption, remove `secret_key` or set it to an empty string.
 
-## `websocket.async_sender`: optional single-writer outbound queue
-
-By default every call to `emit()` serializes its message and writes it to the
-WebSocket on the calling thread. The client holds its own lock around each
-socket write, so frames from concurrent emitters never interleave, whatever
-the version of websocket-client. Setting `websocket.async_sender` (or the
-environment variable `OVOS_BUS_ASYNC_SENDER`) to a truthy value changes this:
-`emit()` serializes the message and hands it to a bounded queue, and a single
-daemon thread owns the socket and writes queued frames one at a time. Ordering
-is preserved per emitting thread, since each thread's frames land on the queue
-in the order it produced them and the single writer drains it strictly FIFO.
-The flag is off by default.
-
-`wait_for_response()` flushes the queue before it starts waiting for the
-reply, so the response timeout still covers the time the request itself
-spends waiting to reach the socket rather than starting to count down before
-the frame has even left the process.
-
-The queue holds up to 5000 frames. Once it is full, `emit()` drops the new
-frame immediately instead of blocking the caller, increments a per-client
-drop counter, and logs an error at most once per second naming the message
-type and the cumulative count, so an operator under sustained overflow gets
-one line a second rather than a flood. `close()` waits for the queue to drain
-before closing the socket, up to a bounded timeout. If the sender has not
-finished by then, the socket closes anyway and any frames still queued are
-lost. Under overflow, a message and its legacy namespace or intent twin (see
-[the namespace migration docs](namespace-migration.md)) are two separate
-frames on the same queue, so one can be written while the other is dropped.
-
-## Environment variables
-
-`ovos-bus-client` reads environment variables for a handful of transport
-flags, `OVOS_BUS_ASYNC_SENDER` among them — see the section above and
-[the namespace migration docs](namespace-migration.md) for the others.
-Everything else in `mycroft.conf` is read by `ovos-config`; see its own
-documentation for env-based overrides of arbitrary config values.
+---
+[← Prev](async_client.md) · [Home](index.md) · [Next →](session.md)

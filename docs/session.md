@@ -1,124 +1,164 @@
-# Session and SessionManager
+# Sessions
 
-Session state is the primary mechanism by which OVOS tracks per-user, per-device conversation context across the intent pipeline, skills, chat agents, and HiveMind agents.
+<!-- agent-hint
+covers: Session, its defaults and mutators, SessionManager, the default and named sessions, bus updates
+source: ovos_bus_client/session.py; ovos-spec-tools: ovos_spec_tools/session.py, ovos_spec_tools/context.py
+generated: no
+verify: python3 docs/check_examples.py
+see: messages.md, configuration.md
+-->
+
+A session is the state of one conversation: who speaks, the language, the skills that are active and the intent context. It travels in `message.context["session"]`. This page is the reference for `Session` and `SessionManager`.
+
+## Specifications
+
+[OVOS-MSG-1 §4](https://github.com/OpenVoiceOS/architecture/blob/dev/msg-1.md#4-the-session-carrier) says that a session exists in the context and how `forward`, `reply` and `response` copy it. The [OVOS-SESSION-1](https://github.com/OpenVoiceOS/architecture/blob/dev/session-1.md) registry (§3) lists the fields claimed in that version of the specification and names an owner for each one. Another specification can claim more fields (§2.2). Some of the fields are:
+
+- `session_id` and `lang`, defined by SESSION-1 (§3.1, §3.2).
+- `pipeline`, owned by OVOS-PIPELINE-1 §5.
+- `intent_context`, owned by [OVOS-CONTEXT-1](https://github.com/OpenVoiceOS/architecture/blob/dev/intent-context.md) §2.
+- `persona_id`, owned by OVOS-PERSONA-1 §3.
+- `site_id`, owned by OVOS-BRIDGE-1 §3.3.
+
+For a field of another specification, SESSION-1 fixes only the name and the wire type. A consumer must carry a key that no specification claims (SESSION-1 §2.3, §2.4).
+
+OVOS-SESSION-2 defines no push topic (§2.7). The client is the authority for a named session (§2.5), and the orchestrator is the authority for the default session (§2.3). The two push topics of this package, `ovos.session.sync` and `ovos.session.update_default`, are in the removal scope of the [architecture appendix](https://github.com/OpenVoiceOS/architecture/blob/dev/appendix/divergences.md#removed-mechanisms--out-of-band-state-pushes).
 
 ## Session
 
-`Session` — `ovos_bus_client/session.py:263`
+`Session` is in `ovos_bus_client.session`. It extends the `Session` of `ovos-spec-tools`.
 
-Each `Session` holds:
+| Attribute | Content |
+|---|---|
+| `session_id` | A UUID, or `"default"` for the default session |
+| `lang` | BCP-47 language tag |
+| `site_id` | Place of the device |
+| `location` | `lat`, `lon` and `tz` |
+| `pipeline` | Intent pipeline stages, in order |
+| `active_handlers` | Skills that ran, newest first |
+| `converse_handlers` | Skills that can take the next utterance |
+| `response_mode` | The skill that waits for an answer |
+| `intent_context` | Context entries of the conversation |
+| `blacklisted_skills`, `blacklisted_intents`, `blacklisted_pipelines` | Parts that this session does not use |
+| `persona_id` | Persona of this session |
+| `system_unit`, `time_format`, `date_format` | Presentation preferences |
+| `is_speaking`, `is_recording` | Audio state |
 
-| Attribute | Type | Description |
+The class also has the transformer lists of OVOS-TRANSFORM-1, `fallback_handlers` and the other language fields of SESSION-1.
+
+### Defaults
+
+`Session()` fills these values when you do not give them. The last column is the value for a key that no configuration file sets. The `mycroft.conf` file inside `ovos-config` sets some of these keys. Without your own configuration, `lang` is `en-US`, `time_format` is `half` and `date_format` is `MDY`. That file also sets `intents.pipeline`, `skills.blacklisted_skills` and `location`.
+
+| Attribute | Source | Value when the key is absent |
 |---|---|---|
-| `session_id` | `str` | UUID; `"default"` is the reserved in-process session |
-| `lang` | `str` | BCP-47 language tag (standardised on assignment) |
-| `pipeline` | `List[str]` | Ordered intent pipeline stage identifiers |
-| `active_skills` | `List[List]` | `[skill_id, last_touch_timestamp]` pairs |
-| `utterance_states` | `Dict[str, UtteranceState]` | Per-skill `INTENT` or `RESPONSE` state |
-| `context` | `IntentContextManager` | Conversational entity/frame stack |
-| `site_id` | `str` | Physical location identifier |
-| `is_speaking` | `bool` | Audio output active flag |
-| `is_recording` | `bool` | Microphone active flag |
-| `blacklisted_skills` | `List[str]` | Skills excluded for this session |
-| `blacklisted_intents` | `List[str]` | Intents excluded for this session |
-| `persona_id` | `Optional[str]` | Persona override for this session |
-| `expiration_seconds` | `int` | TTL; `-1` means never expires |
+| `session_id` | A random UUID | |
+| `lang` | `lang` | `en-us`, normalized |
+| `site_id` | `site_id` | Absent |
+| `pipeline` | `intents.pipeline` | A built-in list |
+| `blacklisted_skills` | `skills.blacklisted_skills` | `[]` |
+| `blacklisted_intents` | `intents.blacklisted_intents` | `[]` |
+| `blacklisted_pipelines` | `intents.blacklisted_pipelines` | `[]` |
+| `location` | `location` | `{}` |
+| `system_unit` | `system_unit` | `metric` |
+| `time_format` | `time_format` | `full` |
+| `date_format` | `date_format` | `DMY` |
+| `expiration_seconds` | `session.ttl` | `-1` |
 
-Sessions serialize to/from plain dicts via `Session.serialize()` / `Session.deserialize()` — `ovos_bus_client/session.py:441,493`. They are carried inside `message.context["session"]` on every bus message.
+A session that is built from the session object of a message has the `location` of that object. When the object has no `location` key, the session has none. A `location` of `null` gets the configured one. A carrier with no `session_id` is the default session.
 
-### Omitted and empty override fields
-
-On the list-valued override fields — `pipeline`, the three `blacklisted_*`, and the
-`*_transformers` chains — an empty list is wire-equivalent to an absent key
-(OVOS-SESSION-1 §3.4). Both mean *"let the orchestrator decide"*, and a consumer
-resolves them to its own deployment default from `ovos-config`. An explicit `null` is
-malformed and is treated as absent. So `blacklisted_intents: []` does not assert
-"this session blacklists nothing"; to do that, the deployment default must itself be
-empty.
-
-`Session.serialize()` therefore omits these fields when they are empty, rather than
-restating the deployment default on every Message — §3.4 exists precisely to keep the
-session from adding hundreds of bytes to every `forward`, `reply`, and cross-process
-hop. Read them off a deserialized `Session`, whose attributes are always concrete
-lists, rather than indexing the raw serialized dict, where an absent key is normal.
-
-### Intent-context removal tombstones
-
-`Session.remove_intent_context()` / `clear_intent_context()` (and the legacy
-`Session.context` view's `remove_context` / `clear_context`) do not pop entries from
-`session.intent_context` — they replace them **in place** with a `null` **tombstone**.
-OVOS-CONTEXT-1 §5.3 propagates deletions as null entries in the `ovos.session.sync`
-payload, and a popped key would simply be *absent* from the payload, which §5.3
-defines as "unchanged" — the orchestrator would keep the entry alive. The tombstone
-keeps the deletion visible in every serialized snapshot of the session until it is
-applied.
-
-A tombstone is never *live* (§2): CONTEXT-1 gating, §7 slot fill, and the legacy
-frame-stack projection all treat it as absent, the receiving `ovos.session.sync`
-merge deletes the key, and the orchestrator's §4 pre-match prune reaps it locally.
-Consequence for readers: test an entry for **liveness** (`ovos_spec_tools.context.is_live`)
-or truthiness, never bare key membership — `"person" in session.intent_context` is
-`True` while a removal is still propagating.
-
-### Session.from_message
-
-`Session.from_message(message)` — `ovos_bus_client/session.py:537`
-
-The canonical way to obtain a `Session` from an incoming bus message. It:
-
-1. Reads `message.context["session"]` and deserialises it.
-2. Merges any top-level `lang` key from `message.context` or `message.data` if absent from the session dict.
-3. Falls back to `SessionManager.default_session` when no session context exists.
+### Read and write the wire form
 
 ```python
 from ovos_bus_client.session import Session
 
-def handle_utterance(message):
-    sess = Session.from_message(message)
-    print(sess.session_id, sess.lang)
+session = Session(session_id="kitchen", lang="pt-pt")
+data = session.serialize()
+copy = Session.deserialize(data)
 ```
+
+`serialize()` returns a dict. It also writes the older keys `active_skills`, `utterance_states` and `context` for older peers. It keeps the unknown keys that the carrier had. A field with a wrong type is dropped with a warning, and the other fields stay.
+
+An empty list is equal to an absent key (OVOS-SESSION-1 §3.4). Both mean that the orchestrator decides. `serialize()` omits an override list that is empty. A deserialized `Session` always has concrete lists, so read its attributes, not the raw dict.
+
+### From a message
+
+`Session.from_message(message)` reads `message.context["session"]`. When that dict has no `lang`, it takes `lang` from the context or the data of the message. Without a session, it returns the default session and logs a warning.
+
+## Change a session
+
+| Method | Effect |
+|---|---|
+| `add_active_handler(skill_id)` | Puts the skill at the head of `active_handlers` |
+| `remove_active_handler(skill_id)` | Removes it |
+| `add_converse_handler(skill_id)` | Puts the skill at the head of `converse_handlers` |
+| `remove_converse_handler(skill_id)` | Removes it |
+| `prune_converse_handlers(ttl)` | Drops the entries older than `ttl` seconds |
+| `set_response_mode(skill_id, expires_at)` | Gives the next utterance to the skill |
+| `clear_response_mode(skill_id=None)` | Ends the response mode |
+| `set_intent_context(key, value=None, *, scope="private", owner_id=None)` | Sets a context entry |
+| `remove_intent_context(key, *, scope="private", owner_id=None)` | Removes a context entry |
+| `clear_intent_context()` | Removes all context entries |
+
+`active_skills`, `utterance_states` and `context` are deprecated views of `active_handlers`, `response_mode` and `intent_context`. A read of them logs a deprecation warning.
+
+### Response mode
+
+`enable_response_mode(skill_id)` opens the response window for `skills.converse.response_timeout` seconds (default 300). `disable_response_mode(skill_id)` closes it.
+
+### Intent context
+
+A private entry has the key `<owner_id>:<key>`, so the private scope needs `owner_id`. Without it, `set_intent_context` raises `ValueError`. The `shared` scope uses the bare key. The optional `expires_at` and `turns_remaining` arguments end an entry.
+
+A removal does not delete the key. It sets the entry to `null`. OVOS-CONTEXT-1 §5.3 merges `intent_context` entry by entry into the default-session store of the orchestrator. A `null` entry removes the key, and an absent key means "unchanged". A popped key would be absent, and the orchestrator would keep the entry alive. So test an entry with `ovos_spec_tools.context.is_live`, not with a key test.
 
 ## SessionManager
 
-`SessionManager` — `ovos_bus_client/session.py:568`
+`SessionManager` is the class of `ovos-spec-tools` with the bus methods of this package. It is one object for the whole process. It holds the default session only. A named session belongs to its client and travels on each message.
 
-An in-process, class-level registry (`SessionManager.sessions: Dict[str, Session]`). Downstream consumers must not persist sessions independently — always go through `SessionManager` so that state remains consistent within the process.
+| Method | Effect |
+|---|---|
+| `get(message=None)` | The session of a message. Without one, it looks in the calling frames, then returns the default session |
+| `get_default_session()` | The default session |
+| `update(sess)` | Stores the state of a default session. A named session is returned and not stored |
+| `reset_default_session()` | Replaces the default session and broadcasts it |
+| `fold_inbound(message)` | For the orchestrator: merges an inbound default session into the store |
+| `held_session(session_id)` | The object that this process holds for an id |
 
-### get
-
-`SessionManager.get(message)` — `ovos_bus_client/session.py:638`
-
-Returns the `Session` for a message, registering it in the sessions dict if its `session_id` is not `"default"`. Falls back to `default_session` when no message or no session context is available.
+For a named session, `get(message)` builds the session from the message. A second call on the same message returns the same object. Each mutator calls `update`. So a change to the default session changes the store, and a change to a named session changes only that object. Keep the object, or send it back with the next message.
 
 ```python
 from ovos_bus_client.session import SessionManager
 
-sess = SessionManager.get(message)
+def handle(message):
+    session = SessionManager.get(message)
+    session.lang = "pt-pt"
+    SessionManager.update(session)
+    bus.emit(message.reply("my.skill.done", context={"session": session.serialize()}))
 ```
 
-### update
+### Bus updates
 
-`SessionManager.update(sess, make_default=False)` — `ovos_bus_client/session.py:618`
+`SessionManager.connect_to_bus(bus)` subscribes these topics and sends nothing:
 
-Writes a session back into the registry. Pass `make_default=True` to promote it to the default session (also forces `session_id = "default"`).
+| Topic | Effect |
+|---|---|
+| `recognizer_loop:record_begin`, `recognizer_loop:record_end` | Set `is_recording` |
+| `recognizer_loop:audio_output_start`, `recognizer_loop:audio_output_end` | Set `is_speaking` |
+| `ovos.session.sync` | Merges a default session into the store, or the context of a held named session |
 
-```python
-sess = SessionManager.get(message)
-sess.lang = "pt-pt"
-SessionManager.update(sess)
-```
+A `ovos.session.sync` message with no session asks for the default session. The reply is `ovos.session.update_default`, which each client applies.
 
-### Bus synchronisation
+After `connect_to_bus`, `is_speaking(session)` and `is_recording(session)` read the flags. `wait_while_speaking(timeout=15, session=None)` and `wait_while_recording(timeout=45, session=None)` block until the matching end topic.
 
-`SessionManager.connect_to_bus(bus)` — `ovos_bus_client/session.py:583` — registers listeners for `recognizer_loop:*` and `ovos.session.*` events and immediately pushes the current default session to `ovos-core` via `ovos.session.update_default`.
+## Limits
 
-## Usage pattern for chat agents and HiveMind agents
+- A client of the stable release 1.5.0 overwrites the default session of the orchestrator when it connects ([#500](https://github.com/OpenVoiceOS/ovos-bus-client/issues/500)).
+- The default-session broadcast can overwrite a newer change ([#504](https://github.com/OpenVoiceOS/ovos-bus-client/issues/504)).
 
-The pattern expected by downstream consumers (e.g. `ovos-messagebus-chat-plugin`, `hivemind-ovos-agent-plugin`):
+## Agent backends
 
-1. Receive an external request (HTTP / HiveMind message).
-2. Look up or create a `Session` keyed by `session_id` from the external client.
-3. Inject it into `message.context["session"]` before emitting to the bus.
-4. After the pipeline completes, call `SessionManager.get(reply_message)` to retrieve the updated session and persist it back to the external client context.
+A backend that serves many users keeps one session for each user. Put `session.serialize()` in the context of the request. Read the session of the reply with `Session.from_message(reply)` and store it for the next turn.
 
-This ensures multi-turn state (active skills, converse queue, context frames) is preserved correctly across turns without sharing state between unrelated callers.
+---
+[← Prev](configuration.md) · [Home](index.md) · [Next →](waiter_and_collector.md)

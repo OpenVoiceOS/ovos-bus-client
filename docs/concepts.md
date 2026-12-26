@@ -1,157 +1,69 @@
 # Core concepts
 
-What the OVOS bus actually is, what travels over it, and which pieces live in
-`ovos-bus-client`.
+<!-- agent-hint
+covers: the bus model, the message envelope, the context keys, the security boundary, the specifications and their differences
+source: ovos_bus_client/message.py, ovos_bus_client/client/client.py, ovos_bus_client/session.py
+generated: no
+verify: python3 docs/check_examples.py
+see: messages.md, session.md
+-->
 
-## The bus is OVOS's nervous system — and it is private
+This page explains what travels on the bus and what this package does with it.
 
-The OVOS bus is the nervous system of the assistant: every component reads and
-writes on it, and it has no authentication or authorisation. Treat it as
-private to the device. Never expose the bus port outside the device; use
-[HiveMind](https://github.com/JarbasHiveMind) for remote access instead.
+## The bus
 
-See the manual's [Bus Service](https://openvoiceos.github.io/beta-technical-manual/bus-service/)
-page for the full security callout and the shipped `127.0.0.1` default.
+OVOS components do not call each other. Each one opens a WebSocket to a server, the messagebus, and sends JSON messages on it. A component sends any topic and subscribes to any topic. This client does not check the content of `data` against a schema.
 
-## The bus is a JSON-over-WebSocket pub/sub
+The server is not part of this package. [ovos-messagebus](https://github.com/OpenVoiceOS/ovos-messagebus) is one server. In tests, `FakeBus` from `ovos-utils` replaces the server and the client ([Testing](testing.md)).
 
-OVOS components don't call each other directly. They open a WebSocket to a
-central server (the **messagebus**) and exchange newline-delimited JSON
-messages on it.
+The bus has no authentication. A client that connects to it can send any command and read all traffic. Keep the server on `127.0.0.1`. For remote access, use [HiveMind](https://github.com/JarbasHiveMind). The manual page [Bus Service](https://openvoiceos.github.io/beta-technical-manual/bus-service/) covers the server.
 
-- Anyone can publish any message type.
-- Anyone can subscribe to any message type.
-- There is no schema enforcement at the transport layer.
+## The message
 
-The protocol is named after Mycroft (OVOS's predecessor); you will see the
-term "mycroft bus" used interchangeably.
-
-`ovos-bus-client` is the Python client for that server. It does not contain
-the server itself — that lives in `ovos-core` (currently
-`ovos-messagebus`). Nothing in this package assumes a particular server
-implementation; any WebSocket endpoint that speaks the OVOS message format
-will do, which is why `FakeBus` in `ovos-utils` is a complete in-memory drop-in
-for tests.
-
-## Anatomy of a message
-
-Every bus message is a `{msg_type/type, data, context}` triple, wrapped by the
-`Message` class (`ovos_bus_client/message.py:32`):
+A message has a topic (`type` on the wire, `msg_type` in Python), a `data` object and a `context` object:
 
 ```python
 from ovos_bus_client import Message
 
-m = Message(
+message = Message(
     "speak",
     {"utterance": "hi", "lang": "en-us"},
     {"source": "demo", "destination": "audio"},
 )
 ```
 
-See the manual's [Bus Service: Message Structure](https://openvoiceos.github.io/beta-technical-manual/bus-service/#message-structure)
-page for the field table, the wire JSON example, and the colon-vs-dot topic-naming note.
+The `context` object holds routing and state:
 
-## Message types are by convention, not declaration
+- `session`: the state of the conversation ([Sessions](session.md)).
+- `source` and `destination`: where the message comes from and where it goes. `reply` swaps them.
 
-The bus itself enforces no schema. But the OVOS project ships a machine-readable
-index of every known message type, with Pydantic v2 models for each, in
-[**ovos-pydantic-models**](https://github.com/OpenVoiceOS/ovos-pydantic-models)
-(browsable docs: <https://openvoiceos.github.io/ovos-pydantic-models/>). When
-you're looking up a message type, that's the authoritative reference.
+`forward`, `reply` and `response` build another message and copy the context. See [Messages](messages.md).
 
-```python
-from ovos_pydantic_models import SpeakMessage, SpeakData
+## Topic names
 
-msg = SpeakMessage(data=SpeakData(utterance="hi", lang="en-us"))
-# Pydantic-validated; can be .model_dump() onto the bus.
-```
+The specifications give topics under `ovos.*`. Many components use the older names, for example `speak` and `recognizer_loop:utterance`. The client bridges the two sets ([Topic names](namespace-migration.md)).
 
-`ovos-bus-client` itself does **not** depend on `ovos-pydantic-models` — the
-bus uses plain dicts on the wire, by design. The Pydantic models are an
-optional validation layer that consumers can opt into for type safety,
-documentation generation, or integration testing.
+The `<topic>.response` suffix is the default reply topic of `wait_for_response`. The `<topic>.handling` topic is the acknowledgement of the collect protocol ([Waiters and collectors](waiter_and_collector.md)).
 
-Conventions you will see (validated by the Pydantic models when they apply):
+## Threads
 
-- `mycroft.<component>.<verb>` — internal OVOS events
-  (`mycroft.mic.listen`, `mycroft.audio.service.play`).
-- `recognizer_loop:<event>` — speech recognition lifecycle
-  (`recognizer_loop:utterance`, `recognizer_loop:record_begin`).
-- `<your.event>` — your own events. Pick a prefix and stick to it.
-- `<your.event>.response` — the standard reply-suffix convention used by
-  `wait_for_response` (`ovos_bus_client/client/client.py:296`).
-- `<your.event>.handling` — extend-timeout ack used by `collect_responses`
-  (`ovos_bus_client/client/client.py:245`).
+`MessageBusClient` runs the socket on one thread, started by `run_in_thread()` or `run_forever()`. The default emitter runs each handler in a thread pool. Thus two handlers can run at the same time, and a slow handler does not stop the receive loop.
 
-If you are designing a new message type, prefix it with your component name
-and document the `data` schema in your own docs.
+`run_forever()` runs on the calling thread. It returns after `close()`. After a lost connection it connects again.
 
-## Context is where routing lives
+`AsyncMessageBusClient` runs on the `asyncio` event loop ([The async client](async_client.md)).
 
-`context` is not "extra junk." It carries everything that routes a message
-through the OVOS stack:
+## Specifications
 
-- `session` — serialized `Session` object. The single most important field;
-  see [Sessions](session.md).
-- `source`, `destination` — used by message-relay components (HiveMind,
-  multi-bus bridges) to know where this message came from and where to send
-  it next.
-- `client_name`, `platform`, `ident`, `timing` — assorted breadcrumbs.
+[OVOS-MSG-1](https://github.com/OpenVoiceOS/architecture/blob/dev/msg-1.md) defines the message envelope. `ovos_bus_client.Message` is the class from [ovos-spec-tools](https://github.com/OpenVoiceOS/ovos-spec-tools). [OVOS-SESSION-1](https://github.com/OpenVoiceOS/architecture/blob/dev/session-1.md) defines the wire shape of the session. [OVOS-CONTEXT-1](https://github.com/OpenVoiceOS/architecture/blob/dev/intent-context.md) defines the `intent_context` field.
 
-`Message.forward()` and `Message.reply()` preserve `context` automatically and
-swap `source`/`destination` on `reply` (`ovos_bus_client/message.py:148,166`).
-Use them; do not hand-roll context propagation.
+### Known divergences
 
-## Who lives in this package
+The [architecture appendix §5](https://github.com/OpenVoiceOS/architecture/blob/dev/appendix/divergences.md#5-where-the-specs-differ-from-the-reference-implementation) lists the differences between the specifications and the code. These apply to this package:
 
-`ovos-bus-client` contains:
+- `destination` accepts an array. The specification allows one string ([§5.3](https://github.com/OpenVoiceOS/architecture/blob/dev/appendix/divergences.md#53-prescriptive-shape-changes)).
+- The `ovos.session.sync` and `ovos.session.update_default` topics are in no specification. They are in the removal scope of the appendix ([removed mechanisms](https://github.com/OpenVoiceOS/architecture/blob/dev/appendix/divergences.md#removed-mechanisms--out-of-band-state-pushes)).
+- This package does not correlate replies through `context.utterance_id` (OVOS-PIPELINE-1 §9.1.1).
 
-| Module | Role |
-|---|---|
-| `client/client.py` | `MessageBusClient`, `GUIWebsocketClient` — WebSocket connection management |
-| `client/waiter.py` | `MessageWaiter` — block for one matching reply |
-| `client/collector.py` | `MessageCollector` — multi-handler collect-call pattern |
-| `message.py` | `Message`, `GUIMessage`, `CollectionMessage`, `dig_for_message`, encryption helpers |
-| `session.py` | `Session`, `SessionManager`, `IntentContextManager`, `UtteranceState` |
-| `conf.py` | Config loading for host/port/route/ssl |
-| `send_func.py` | One-shot `send` helper |
-| `scripts.py` | CLI tools (`ovos-speak`, etc.) |
-| `apis/gui.py` | `GUIInterface` — high-level GUI page/variable API |
-| `apis/ocp.py` | `OCPInterface` — OCP media player control |
-| `apis/enclosure.py` | `EnclosureAPI` — Mark 1 enclosure (eyes, mouth) |
-| `apis/events.py` | `EventSchedulerInterface` — schedule one-shot and repeating events |
-
-The pattern across `apis/` is the same: thin, typed wrappers that emit the
-right `Message` and (when needed) wait for the right reply. Reading any one of
-them is a good way to learn idiomatic bus usage.
-
-## The threading model
-
-`MessageBusClient` runs the WebSocket in its own thread when you call
-`run_in_thread()`. Your handlers fire on that thread. If you do any blocking
-work in a handler, you block the bus loop — wrap long work in your own
-threads.
-
-`run_forever()` is the same loop but on the calling thread; the program
-exits or proceeds only when the connection ends.
-
-`connected_event` (`threading.Event`) is set when the socket finishes its
-handshake, cleared when it disconnects (`ovos_bus_client/client/client.py:54`).
-Always `wait()` on it before emitting if you might race the handshake.
-
-## Sessions: the only mandatory concept
-
-You can ignore `data` schemas. You can ignore `context` routing fields. You
-cannot ignore `Session` if you are doing anything multi-turn.
-
-A `Session` is the OVOS pipeline's notion of "this user, this device, this
-conversation" — language, active skills, intent context, response-mode flags
-all live there. Every message that flows through the OVOS pipeline carries a
-serialized Session in `context["session"]`.
-
-The `SessionManager` is an in-process singleton that owns the
-`session_id -> Session` map and ingests Session updates from every incoming
-bus message automatically. Downstream consumers (chat agents, HiveMind
-listeners, skills using `MycroftSkill.get_response`) all depend on this.
-
-See [Sessions](session.md) for the full story.
+---
+[← Prev](getting_started.md) · [Home](index.md) · [Next →](messages.md)

@@ -1,122 +1,81 @@
 # Waiters and collectors
 
-Two utilities that turn the fire-and-forget bus into request/response and
-multi-reply patterns. Both are wrapped by helper methods on `MessageBusClient`;
-you can use those helpers without ever touching the lower-level classes.
+<!-- agent-hint
+covers: MessageWaiter, wait_for_response, the collect protocol, on_collect, collect_responses
+source: ovos_bus_client/client/waiter.py, ovos_bus_client/client/collector.py, ovos_bus_client/client/client.py, ovos_bus_client/message.py
+generated: no
+verify: python3 docs/check_examples.py
+see: client.md, messages.md
+-->
 
-## `MessageWaiter` — `ovos_bus_client/client/waiter.py:17`
+Two tools wait for answers. A waiter takes the first message of a topic. A collector takes one reply from each handler that registered for a question.
 
-Block until a message of a given type (or one of several types) arrives.
+## One reply
 
 ```python
+reply = bus.wait_for_response(Message("my.skill.question"), timeout=3.0)
+```
+
+`wait_for_response` subscribes the reply topic, then sends the message. So a fast reply is not lost. To wait for an event that is not a reply, make the waiter before you send:
+
+```python
+from ovos_bus_client import Message
 from ovos_bus_client.client.waiter import MessageWaiter
 
-waiter = MessageWaiter(bus, "ovos.languages.stt.response")
-bus.emit(Message("ovos.languages.stt"))
-reply = waiter.wait(timeout=3.0)
+waiter = MessageWaiter(bus, ["my.action.done", "my.action.failed"])
+bus.emit(Message("my.action"))
+message = waiter.wait(timeout=5.0)
 ```
 
-- `MessageWaiter(bus, message_type)` — `message_type` may be a string or a
-  list of strings. Construction registers a one-shot handler; the wait happens
-  in `wait(timeout)`.
-- `wait(timeout)` returns the captured `Message`, or `None` on timeout.
+`wait` returns `None` on a timeout.
 
-**Important**: instantiate the `MessageWaiter` **before** emitting the message
-you expect a reply to, otherwise you can miss a same-tick reply. The
-`bus.wait_for_response` helper does this correctly for you
-(`ovos_bus_client/client/client.py:272`).
+## Protocol
 
-### When to use it directly
+`collect_responses` sends a question and collects the replies:
 
-Use `MessageBusClient.wait_for_response` or `wait_for_message`. Reach for
-`MessageWaiter` only if you need to start waiting some time before you emit,
-or wait for one of several reply types without sending a query.
+1. The client puts `__collect_id__` in the context and sends the message.
+2. Each handler answers at once on `<topic>.handling`. The data holds `query`, `handler` and `timeout`.
+3. Each handler sends `<topic>.response` with `query`, `handler` and `succeeded`.
+4. The collector waits `min_timeout`. With no `.handling` message, it returns `[]`.
+5. Otherwise it waits until each handler has answered, or the longest announced timeout has passed. It never waits more than `max_timeout`.
+6. It returns all replies, the failed ones included.
 
-## `MessageCollector` — `ovos_bus_client/client/collector.py:20`
+Both timeouts count from the time of the send.
 
-Multi-handler collect-call. Used when several independent handlers may answer
-a single query (the canonical case: `question:query` in OVOS common_query,
-where every Q&A skill might respond).
-
-The protocol:
-
-1. Caller emits the query with a unique `__collect_id__` in `context`.
-2. Each handler that wants to answer first emits an
-   `<msg_type>.handling` ack containing its `handler_id`, then computes its
-   answer and emits `<msg_type>.response`.
-3. The collector waits **at most `max_timeout` seconds total** and **at
-   least `min_timeout` seconds after each ack** for further responses.
-4. Handlers can extend the wait by emitting `<msg_type>.handling` again with
-   a new timeout (this is what `CollectionMessage.extend` does).
-5. Handlers can drop out by emitting `<msg_type>.failure`
-   (`CollectionMessage.failure`).
-6. Caller can short-circuit via `direct_return_func` — return truthy from
-   that callable on any incoming response and `collect()` returns immediately
-   with just that response.
-
-### Calling side
+## Answer a question
 
 ```python
-results = bus.collect_responses(
-    Message("question:query", {"phrase": "what is six times seven"}),
-    min_timeout=0.5,
+def on_question(message):
+    answer = lookup(message.data["q"])
+    if answer:
+        bus.emit(message.success({"answer": answer}))
+    else:
+        bus.emit(message.failure())
+
+bus.on_collect("my.skill.question", on_question, timeout=2)
+```
+
+`on_collect` sends the `.handling` message for you, with your `timeout`. The handler receives a [CollectionMessage](messages.md#collectionmessage). It emits `success` or `failure` itself. A second `on_collect` for the same topic and handler replaces the first one. A handler that you register on both [names](namespace-migration.md) of a topic answers one time. The [stop pair and the pairs whose data is converted](namespace-migration.md#receive-side) are exceptions.
+
+## Ask a question
+
+```python
+responses = bus.collect_responses(
+    Message("my.skill.question", {"q": "who is Socrates"}),
+    min_timeout=0.2,
     max_timeout=3.0,
-    direct_return_func=lambda msg: msg.data.get("conf", 0) >= 0.99,
 )
-for r in results:
-    print(r.data)
+good = [r for r in responses if r.data.get("succeeded")]
 ```
 
-Wrapper at `ovos_bus_client/client/client.py:199`.
+When `direct_return_func` returns `True` for a reply that arrives after `min_timeout`, the wait ends. The list then has all replies that arrived until then. For an earlier reply, `True` has no effect while another handler still has to answer.
 
-### Handler side
+The [async client](async_client.md#collect-replies) has `collect_responses` but no `on_collect`.
 
-Register your handler with `bus.on_collect` rather than `bus.on`. The wrapper
-takes care of emitting the initial `.handling` ack and giving your function a
-`CollectionMessage` rather than a plain `Message`.
+## Limits
 
-```python
-def handle_question(cmessage):
-    answer = solve(cmessage.data["phrase"])
-    if answer is None:
-        cmessage.failure()
-        return
-    if needs_more_time(cmessage):
-        cmessage.extend(timeout=5)
-    bus.emit(cmessage.success({"answer": answer, "conf": 0.95}))
+- `CollectionMessage.extend` has no effect. The collector records only the first `.handling` message of each handler. Give `on_collect` a `timeout` that is long enough.
+- A handler that raises sends no reply. The collector then waits until the timeout of that handler has passed.
 
-bus.on_collect("question:query", handle_question, timeout=2)
-```
-
-A handler has one collector for each topic. A second `on_collect` call with the same topic and handler replaces the first, and the last `timeout` applies. `bus.remove(topic, handler)` removes the collector of that topic.
-
-Wrapper at `ovos_bus_client/client/client.py:225`.
-
-### What you get back
-
-`collector.collect()` returns a `List[Message]`. Each entry is one
-`<msg_type>.response` your handlers emitted. Order is arrival order. An empty
-list means no handler answered before `max_timeout`.
-
-### Iterator interface
-
-`MessageCollector` is also iterable. Use this when you want to react to each
-response as it arrives rather than waiting for the whole set:
-
-```python
-collector = MessageCollector(bus, query, 0.5, 3.0, lambda m: False)
-for response in collector:
-    process(response)
-```
-
-Implemented at `ovos_bus_client/client/collector.py:55-64`.
-
-## Differences at a glance
-
-| Need | Use |
-|---|---|
-| One specific reply type | `bus.wait_for_response` |
-| Block for next message of type X without sending anything | `bus.wait_for_message` |
-| Wait for one of several reply types | `MessageWaiter` (list of types) |
-| Several handlers can answer; want them all | `bus.collect_responses` |
-| Several handlers can answer; want to stream them | `MessageCollector` iterator |
+---
+[← Prev](session.md) · [Home](index.md) · [Next →](apis.md)
