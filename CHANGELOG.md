@@ -2,7 +2,11 @@
 
 ## [2.12.7a3](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.7a3) (2026-12-23)
 
-[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.7a1...2.12.7a3)
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.7a2...2.12.7a3)
+
+## [2.12.7a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.7a2) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.7a1...2.12.7a2)
 
 **Merged pull requests:**
 
@@ -355,17 +359,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.16a1...2.11.16a2)
 
-**Merged pull requests:**
-
-- docs: the intent pair guard starvation is reachable; pin it with tests [\#362](https://github.com/OpenVoiceOS/ovos-bus-client/pull/362) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [2.11.16a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.16a1) (2026-09-13)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.15a2...2.11.16a1)
-
-**Merged pull requests:**
-
-- fix: raise the ovos-spec-tools floor to 1.12.0a1 for the FALLBACK-1 twins [\#361](https://github.com/OpenVoiceOS/ovos-bus-client/pull/361) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [2.11.15a2](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.15a2) (2026-09-11)
 
