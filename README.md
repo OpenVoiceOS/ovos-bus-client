@@ -77,7 +77,12 @@ asyncio.run(main())
 |---|---|
 | `ovos-speak {utterance} [lang]` | Emits `speak`, so that OVOS says the text |
 | `ovos-say-to {utterance} [lang]` | Emits `recognizer_loop:utterance` with the text |
+| `ovos-ask {utterance} [lang]` | Sends an utterance, prints the answers and can check them |
+| `ovos-wait-for {type}` | Waits for a message |
+| `ovos-bus {emit, listen}` | Sends a message, or prints the messages on the bus |
 | `ovos-listen` | Emits `mycroft.mic.listen` |
+| `ovos-stop` | Stops what the assistant is doing |
+| `ovos-status [service ...]` | Tells if the services are ready |
 | `ovos-simple-cli [lang]` | Sends each line that you type as an utterance |
 
 ## Configuration
