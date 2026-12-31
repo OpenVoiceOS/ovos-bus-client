@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.12.7a5](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.7a5) (2026-12-31)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.7a4...2.12.7a5)
+
+**Merged pull requests:**
+
+- test: drop a document citation from the frame parity docstring [\#509](https://github.com/OpenVoiceOS/ovos-bus-client/pull/509) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.12.7a4](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.7a4) (2026-12-26)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.7a3...2.12.7a4)
+
 ## [2.12.7a3](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.12.7a3) (2026-12-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.12.7a2...2.12.7a3)
@@ -318,10 +330,6 @@
 ## [2.11.22a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.22a1) (2026-09-25)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-bus-client/compare/2.11.21a1...2.11.22a1)
-
-**Merged pull requests:**
-
-- fix: read the adapt entity\_type back from the private CONTEXT-1 entry [\#364](https://github.com/OpenVoiceOS/ovos-bus-client/pull/364) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [2.11.21a1](https://github.com/OpenVoiceOS/ovos-bus-client/tree/2.11.21a1) (2026-09-24)
 
