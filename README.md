@@ -1,92 +1,126 @@
 # OpenVoiceOS Bus Client
 
-This module is a simple interface for the OVOS messagebus and can be used to connect to OVOS, send messages and react to messages sent by the OpenVoiceOS system.
+<!-- agent-hint
+covers: what the package is, how to install it, one example, the command line tools and the list of pages
+source: pyproject.toml, ovos_bus_client/__init__.py, ovos_bus_client/conf.py, ovos_bus_client/scripts.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/index.md
+-->
 
----
+`ovos-bus-client` is the Python client for the OpenVoiceOS messagebus. The messagebus is the WebSocket server that OVOS components use to talk to each other. With this library a program sends messages, receives them, waits for replies and keeps the session of each conversation.
 
-## 🤖 Persona Integration
+> **The bus has no authentication.** A client that connects to it can send any command and can read the traffic of all other clients. Keep the server on `127.0.0.1`. Do not expose the port on a network. For remote access, use [HiveMind](https://github.com/JarbasHiveMind).
 
-The project also includes the `ovos-solver-bus-plugin`, a plugin for interacting with `ovos-core` wherever a solver can be used.
+## Install
 
-example `persona.json`
-```json
-{
-  "name": "Open Voice OS",
-  "solvers": [
-    "ovos-solver-bus-plugin",
-    "ovos-solver-failure-plugin"
-  ],
-  "ovos-solver-bus-plugin": {
-    "autoconnect": true,
-    "host": "192.168.1.200",
-    "port": 8181
-  }
-}
+```bash
+uv pip install --prerelease=allow ovos-bus-client
 ```
 
-### Use Cases:
-- Expose `ovos-core` to any OpenAI-compatible project via [ovos-persona-server](https://github.com/OpenVoiceOS/ovos-persona-server)
-    - Chat with OVOS via the Open Web UI
-    - Expose OVOS as an agent for Home Assistant
-- Integrate OpenVoiceOS into a [Mixture Of Solvers (MOS)](https://github.com/TigreGotico/ovos-MoS)
+The `--prerelease=allow` flag is necessary because these pages describe the prerelease versions. The stable release 1.5.0 does not have the async client or the scheduler protocol.
 
----
+The async client needs the `async` extra:
 
-## 📡 HiveMind Integration
-
-This project includes native integration with [HiveMind Plugin Manager](https://github.com/JarbasHiveMind/hivemind-plugin-manager), enabling seamless interoperability within the HiveMind ecosystem.
-
-`hivemind-ovos-agent-plugin` is a hivemind **Agent Protocol** responsible for handling HiveMessages and translating them to the OpenVoiceOS messagebus
-
----
-
-## 🐍 Python Usage
-
-### MycroftBusClient()
-
-The `MycroftBusClient()` object can be setup to connect to any host and port as well as any endpont on that host. this makes it quite versitile and will work on the main bus as well as on a gui bus. If no arguments are provided it will try to connect to a local instance of OVOS on the default endpoint and port.
-
-> NOTE: we kept the original pre-fork class name for compatibility reasons
-
-### Message()
-
-The `Message` object is a representation of the messagebus message, this will always contain a message type but can also contain data and context. Data is usually real information while the context typically contain information on where the message originated or who the intended recipient is.
-
-```python
-Message('MESSAGE_TYPE', data={'meaning': 42}, context={'origin': 'A.Dent'})
+```bash
+uv pip install --prerelease=allow "ovos-bus-client[async]"
 ```
 
-### Examples
+## Quick start
 
-Below are some a couple of simple cases for sending a message on the bus as well as reacting to messages on the bus
-
-#### Sending a message on the bus.
+Send one message:
 
 ```python
 from ovos_bus_client import MessageBusClient, Message
 
-print('Setting up client to connect to a local OVOS instance')
 client = MessageBusClient()
 client.run_in_thread()
+client.connected_event.wait()
 
-print('Sending speak message...')
-client.emit(Message('speak', data={'utterance': 'Hello World'}))
+client.emit(Message("speak", {"utterance": "Hello World"}))
+client.close()
 ```
 
-#### Catching a message on the messagebus
+Receive messages until you stop the program:
 
 ```python
-from ovos_bus_client import MessageBusClient, Message
+from ovos_bus_client import MessageBusClient
 
-print('Setting up client to connect to a local OVOS instance')
 client = MessageBusClient()
 
-def print_utterance(message):
-    print('OVOS said "{}"'.format(message.data.get('utterance')))
+def on_speak(message):
+    print("OVOS said:", message.data.get("utterance"))
 
-
-print('Registering handler for speak message...')
-client.on('speak', print_utterance)
-
+client.on("speak", on_speak)
 client.run_forever()
 ```
+
+The same work with `asyncio`:
+
+```python
+import asyncio
+
+from ovos_bus_client import AsyncMessageBusClient, Message
+
+async def main():
+    bus = AsyncMessageBusClient()
+    await bus.connect()
+    await bus.emit(Message("speak", {"utterance": "hello from asyncio"}))
+    await bus.close()
+
+asyncio.run(main())
+```
+
+## Command line tools
+
+| Command | What it does |
+|---|---|
+| `ovos-speak {utterance} [lang]` | Emits `speak`, so that OVOS says the text |
+| `ovos-say-to {utterance} [lang]` | Emits `recognizer_loop:utterance` with the text |
+| `ovos-listen` | Emits `mycroft.mic.listen` |
+| `ovos-simple-cli [lang]` | Sends each line that you type as an utterance |
+
+## Configuration
+
+The client reads the `websocket` section of the OVOS configuration (`ovos-config`). The default address is `ws://127.0.0.1:8181/core`. You can set the address in the constructor:
+
+```python
+from ovos_bus_client import MessageBusClient
+
+client = MessageBusClient(host="127.0.0.1", port=8181)
+```
+
+## Documentation
+
+The [docs index](docs/index.md) lists the pages in reading order.
+
+| Page | What you get there |
+|---|---|
+| [Getting started](docs/getting_started.md) | A first program, a reply and a session |
+| [Core concepts](docs/concepts.md) | The bus model and the differences from the specifications |
+| [Messages](docs/messages.md) | `Message`, its derivations and helpers |
+| [The client](docs/client.md) | `MessageBusClient`: connect, handlers, threads, reconnect |
+| [The async client](docs/async_client.md) | `AsyncMessageBusClient` for `asyncio` programs |
+| [Configuration](docs/configuration.md) | Keys, defaults and environment variables |
+| [Sessions](docs/session.md) | `Session` and `SessionManager` |
+| [Waiters and collectors](docs/waiter_and_collector.md) | One reply, or one reply from each handler |
+| [High-level APIs](docs/apis.md) | GUI, media playback and handler reports |
+| [Scheduled events](docs/scheduler.md) | Events at a time or on a period |
+| [Command line tools](docs/scripts.md) | The four commands |
+| [Patterns](docs/patterns.md) | Short recipes |
+| [Testing](docs/testing.md) | Tests without a server |
+| [Migration from 1.x](docs/migration.md) | The modules that left this package |
+| [Topic names](docs/namespace-migration.md) | The bridge between the old and the `ovos.*` topic names |
+| [Development](docs/development.md) | Layout, tests and releases |
+| [OVOS technical manual: Bus Service](https://openvoiceos.github.io/beta-technical-manual/bus-service/) | The messagebus in the whole system |
+
+## Related
+
+- [OVOS Architecture](https://github.com/OpenVoiceOS/architecture): the specifications of OVOS. The Bus Message Specification ([OVOS-MSG-1](https://github.com/OpenVoiceOS/architecture/blob/dev/msg-1.md)) defines the message envelope that this client uses. See [Known divergences](docs/concepts.md#known-divergences) for the differences.
+- [ovos-spec-tools](https://github.com/OpenVoiceOS/ovos-spec-tools): the Python implementation of the specifications. `ovos_bus_client.Message` is `ovos_spec_tools.message.Message`.
+- [ovos-pydantic-models](https://github.com/OpenVoiceOS/ovos-pydantic-models): Pydantic models of OVOS bus messages ([browse them](https://openvoiceos.github.io/ovos-pydantic-models/)).
+- [HiveMind](https://github.com/JarbasHiveMind): remote access to an OVOS system.
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE).

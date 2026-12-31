@@ -12,6 +12,7 @@
 #
 import warnings
 import time
+from collections import Counter
 from datetime import timedelta
 from functools import wraps
 from os.path import abspath
@@ -321,21 +322,21 @@ class OCPInterface:
         assert isinstance(tracks, list)
         # support Playlist and MediaEntry objects in tracks
         for idx, track in enumerate(tracks):
-            if isinstance(track, dict):
-                tracks[idx] = dict2entry(track)
-            if isinstance(track, PluginStream):
+            entry = dict2entry(track) if isinstance(track, dict) else track
+            if isinstance(entry, PluginStream):
                 # TODO - this method will be deprecated
                 #  once all SEI parsers can handle the new objects
                 #  this module can serialize them just fine,
                 #  but we dont know who is listening
-                tracks[idx] = track.as_media_entry
-            elif isinstance(track, list) and not isinstance(track, Playlist):
-                tracks[idx] = OCPInterface.norm_tracks(track)
-            elif not isinstance(track, (Playlist, MediaEntry)):
+                entry = entry.as_media_entry
+            elif isinstance(entry, list) and not isinstance(entry, Playlist):
+                entry = OCPInterface.norm_tracks(entry)
+            elif not isinstance(entry, (Playlist, MediaEntry)):
                 # TODO - support string uris
                 # let it fail in next assert
                 # log all bad entries before failing
-                LOG.error(f"Bad track, invalid type: {track}")
+                LOG.error(f"Bad track, invalid type: {entry}")
+            tracks[idx] = entry
         assert all(isinstance(t, (MediaEntry, Playlist, PluginStream)) for t in tracks)
         return tracks
 
@@ -368,30 +369,38 @@ class OCPInterface:
                                               "replace": replace, "sort_by_conf": sort_by_conf}))
 
     @_ensure_message_kwarg()
-    def play(self, tracks: list, utterance=None, source_message: Optional[Message] = None):
+    def play(self, tracks: list, utterance=None, source_message: Optional[Message] = None,
+             *, disambiguation: Optional[list] = None):
         """Start playback.
         Args:
             tracks: track dict or list of track dicts (OCP result style)
             utterance: forward utterance for further processing by OCP
             source_message: bus message that triggered this action
+            disambiguation: the full result set that ``tracks`` comes from
+                (OVOS-OCP-1 §4.2.1), which the player keeps for a later
+                "play something else"
         """
         tracks = self.norm_tracks(tracks)
         utterance = utterance or ''
         playlist = tracks
-        disambiguation = []
+        results = []
         try:
             from ovos_utils.ocp import Playlist, MediaEntry, PluginStream, dict2entry
             if isinstance(tracks[0], Playlist):
                 playlist = tracks[0]
-                disambiguation = tracks
+                results = tracks
         except ImportError as e:
             LOG.warning("can't handle Playlist results properly, please update ovos-utils to >= 0.1.0")
+
+        if disambiguation is not None:
+            # a copy: norm_tracks replaces the items of its argument
+            results = self.norm_tracks(list(disambiguation))
 
         media = playlist[0]
         self.bus.emit(source_message.forward('ovos.common_play.play',
                                              {"media": media.as_dict,
                                               "playlist": [t.as_dict for t in playlist],
-                                              "disambiguation": [t.as_dict for t in disambiguation],
+                                              "disambiguation": [t.as_dict for t in results],
                                               "utterance": utterance}))
 
     @_ensure_message_kwarg()
@@ -551,8 +560,8 @@ class OCPQuery:
             from ovos_utils.ocp import PlaybackMode
         except ImportError as e:
             raise RuntimeError("This method requires ovos-utils ~=0.1") from e
-        self.active_skills = {}
         self.active_skills_lock = Lock()
+        self._clear_progress()
         self.query_replies = []
         self.searching = False
         self.search_start = 0
@@ -562,8 +571,22 @@ class OCPQuery:
         else:
             self.has_gui = is_gui_running() or is_gui_connected(self.bus)
 
+    def _clear_progress(self, skill_id: Optional[str] = None):
+        """Forget what the skills did. ``skill_id`` names the one skill that is
+        asked, None means that every skill is."""
+        self._asked_skill = skill_id
+        self.active_skills = {}
+        # search_start and search_end name a skill and no query, so every query
+        # on the bus sees all of them. They are counted for each skill, and only
+        # an answer to this phrase makes the skill count as done.
+        self._starts = Counter()
+        self._ends = Counter()
+        self._answered = set()
+        self._done = set()
+
     @_ensure_message_kwarg()
     def send(self, skill_id: str = None, source_message: Optional[Message] = None):
+        self._clear_progress(skill_id)
         self.query_replies = []
         self.query_timeouts = self.config.get("min_timeout", 5)
         self.search_start = time.time()
@@ -606,15 +629,18 @@ class OCPQuery:
 
     def remove_events(self):
         LOG.debug("Removing Search Bus Events")
-        self.bus.remove_all_listeners("ovos.common_play.skill.search_start")
-        self.bus.remove_all_listeners("ovos.common_play.skill.search_end")
-        self.bus.remove_all_listeners("ovos.common_play.query.response")
+        self.bus.remove("ovos.common_play.skill.search_start", self.handle_skill_search_start)
+        self.bus.remove("ovos.common_play.skill.search_end", self.handle_skill_search_end)
+        self.bus.remove("ovos.common_play.query.response", self.handle_skill_response)
 
     def handle_skill_search_start(self, message):
         skill_id = message.data["skill_id"]
+        if self._asked_skill not in (None, skill_id):
+            return  # it searches for another query
         LOG.debug(f"{message.data['skill_id']} is searching")
         with self.active_skills_lock:
-            if skill_id not in self.active_skills:
+            self._starts[skill_id] += 1
+            if skill_id not in self.active_skills and skill_id not in self._done:
                 self.active_skills[skill_id] = Lock()
 
     def handle_skill_response(self, message):
@@ -628,9 +654,8 @@ class OCPQuery:
 
         # in case this handler fires before the search start handler
         with self.active_skills_lock:
-            if skill_id not in self.active_skills:
-                self.active_skills[skill_id] = Lock()
-        with self.active_skills[skill_id]:
+            skill_lock = self.active_skills.setdefault(skill_id, Lock())
+        with skill_lock:
             if message.data.get("searching"):
                 # extend the timeout by N seconds
                 if timeout and self.config.get("allow_extensions", True):
@@ -649,7 +674,10 @@ class OCPQuery:
                 LOG.debug(f'got {len(res)} results from {skill_id}')
                 if res:
                     self.query_replies.append(message.data)
+                with self.active_skills_lock:
+                    self._answered.add(skill_id)
 
+                if res:
                     # abort searching if we gathered enough results
                     # TODO ensure we have a decent confidence match, if all matches
                     #  are < 50% conf extend timeout instead
@@ -677,13 +705,24 @@ class OCPQuery:
                                 self.searching = False
                                 return
 
+        # the bus runs handlers in threads, so the end can come before the answer
+        self._finish_skill(skill_id)
+
     def handle_skill_search_end(self, message):
         skill_id = message.data["skill_id"]
         LOG.debug(f"{message.data['skill_id']} finished search")
         with self.active_skills_lock:
-            if skill_id in self.active_skills:
-                with self.active_skills[skill_id]:
-                    del self.active_skills[skill_id]
+            self._ends[skill_id] += 1
+        self._finish_skill(skill_id)
+
+    def _finish_skill(self, skill_id: str):
+        """End the search when ``skill_id`` was the last skill still at work."""
+        with self.active_skills_lock:
+            if (skill_id not in self._answered or not self._ends[skill_id]
+                    or self._ends[skill_id] < self._starts[skill_id]):
+                return
+            self._done.add(skill_id)
+            self.active_skills.pop(skill_id, None)
 
         # if this was the last skill end searching period
         time.sleep(0.5)
