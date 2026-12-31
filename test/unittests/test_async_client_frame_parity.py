@@ -2,7 +2,7 @@
 wire frames as MessageBusClient.emit() -- including the legacy intent/
 namespace compat twins -- for the same Message.
 
-Confirmed defect (see docs/prerelease-quirks.md 2.8.5a2): the async client's
+Confirmed defect: the async client's
 emit() originally only sent the canonical frame, silently dropping the
 V0-compat dual-emit twins that the sync client's emit() sends via
 _send_legacy_intent_twin/_send_legacy_namespace_twin. This asserts frame-for-
