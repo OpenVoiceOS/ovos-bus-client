@@ -14,6 +14,7 @@ from threading import Event, RLock, Thread
 from typing import Dict, List, Optional, Tuple
 
 from ovos_config.config import Configuration
+from ovos_spec_tools.message import is_valid_type
 from ovos_utils.log import LOG
 
 from ovos_bus_client.message import Message
@@ -434,7 +435,10 @@ class ScheduledEventService(Thread):
         LOG.info("ScheduledEventService started")
         self._stopping.clear()
         self._running.set()
-        self.replay()
+        try:
+            self.replay()
+        except Exception as err:
+            LOG.exception(err)
         while not self._stopping.wait(TICK_SECONDS):
             try:
                 self.tick()
@@ -484,7 +488,19 @@ class ScheduledEventService(Thread):
             if batch.to_report:
                 # the report precedes any late fire of the same batch (§4.3)
                 self._report_missed(batch)
-            self._fire_batch(batch)
+            if is_valid_type(batch.schedule.record["event"]):
+                self._fire_batch(batch)
+            else:
+                self._drop_unsendable(batch.schedule)
+
+    def _drop_unsendable(self, schedule: Schedule):
+        """Delete a stored schedule whose event no bus accepts (MSG-1 §2.1)."""
+        LOG.error(f"schedule {schedule.record['id']} deleted, its event is no "
+                  f"valid message type: {schedule.record['event']!r}")
+        with self.lock:
+            if self.schedules.get(schedule.key) is schedule:
+                del self.schedules[schedule.key]
+        self._persist()
 
     def _plan(self, replaying: bool = False) -> List[DueBatch]:
         """Work out what every schedule owes the bus, consuming nothing."""
